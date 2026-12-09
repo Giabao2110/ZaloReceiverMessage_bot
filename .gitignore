@@ -16,6 +16,7 @@ venv/
 *.log
 system.log
 last_message_id.txt
+visited.json
 *.sqlite
 *.db
 
