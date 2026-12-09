@@ -4,6 +4,7 @@ import logging
 import os
 import platform
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -156,29 +157,51 @@ def ensure_logged_in(driver) -> bool:
     return True
 
 
-def is_within_one_hour(time_str: str) -> bool:
-    if not time_str or time_str == "N/A" or time_str == "Hiện tại":
+def is_within_24h(time_str: str) -> bool:
+    """True nếu tin có nhãn thời gian nằm trong khoảng ~24 giờ gần đây.
+
+    Nhãn thời gian của Zalo khá đa dạng ("vừa xong", "5 phút", "3 giờ",
+    "Hôm qua", "09:30", "12/03"...). Hàm nhận diện tương đối, thiên về
+    GIỮ LẠI tin gần đây hơn là bỏ sót.
+    """
+    if not time_str or time_str in ("N/A", "Hiện tại"):
         return True
+
     t = time_str.lower().strip()
+
     if any(x in t for x in ["giây", "phút", "vừa xong", "vừa mới"]):
         return True
-    if "1 giờ" in t:
+
+    # "X giờ" trước -> trong 24h nếu X <= 24
+    m = re.search(r"(\d+)\s*giờ", t)
+    if m:
+        return int(m.group(1)) <= 24
+
+    # "X ngày" trước -> chỉ nhận trong vòng 1 ngày
+    m = re.search(r"(\d+)\s*ngày", t)
+    if m:
+        return int(m.group(1)) <= 1
+
+    # "Hôm qua" -> coi như trong khoảng ~1 ngày (thiên về giữ lại)
+    if "hôm qua" in t:
         return True
-    # Định dạng giờ của Zalo: "HH:MM", ví dụ "09:30"
-    if ":" in t and len(t) <= 5:
+
+    # Định dạng giờ trong ngày "HH:MM" (ví dụ 09:30, 23:05)
+    m = re.search(r"\b(\d{1,2}):(\d{2})\b", t)
+    if m:
         try:
-            parts = t.split(":")
-            if len(parts) == 2:
-                msg_hour = int(parts[0])
-                msg_min = int(parts[1])
-                now = datetime.datetime.now()
-                msg_dt = now.replace(hour=msg_hour, minute=msg_min, second=0, microsecond=0)
-                diff = (now - msg_dt).total_seconds()
-                # Trong vòng 1 giờ (cho phép dung sai 10 phút nếu lệch đồng hồ)
-                if -600 <= diff <= 3600:
-                    return True
+            hh, mm = int(m.group(1)), int(m.group(2))
+            now = datetime.datetime.now()
+            msg_dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if msg_dt > now:
+                # Giờ "tương lai" trong hôm nay thực ra là của hôm qua.
+                msg_dt -= datetime.timedelta(days=1)
+            diff = (now - msg_dt).total_seconds()
+            return 0 <= diff <= 24 * 3600 + 600
         except Exception:
             return True
+
+    # Các nhãn ngày/thứ khác ("12/03", "Thứ Hai"...) -> cũ hơn 24h.
     return False
 
 
@@ -333,7 +356,7 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                 current_time_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
                 for mid, chat_name, snippet, time_str in messages:
-                    if not is_within_one_hour(time_str):
+                    if not is_within_24h(time_str):
                         continue
 
                     key = f"{mid}|{snippet[:128]}"
