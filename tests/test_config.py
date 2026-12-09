@@ -94,3 +94,30 @@ def test_deep_scan_overrides(monkeypatch):
     assert cfg.deep_scan is False
     assert cfg.deep_scan_max_chats == 25
     assert cfg.bubbles_per_chat == 4
+
+
+def test_resilience_defaults(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    for var in ("KEEP_AWAKE", "STARTUP_ALERT", "HEARTBEAT_HOURS"):
+        monkeypatch.delenv(var, raising=False)
+
+    cfg = load_config()
+
+    assert cfg.keep_awake is True
+    assert cfg.startup_alert is True
+    assert cfg.heartbeat_hours == 12.0
+
+
+def test_resilience_overrides(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    monkeypatch.setenv("KEEP_AWAKE", "false")
+    monkeypatch.setenv("STARTUP_ALERT", "no")
+    monkeypatch.setenv("HEARTBEAT_HOURS", "6")
+
+    cfg = load_config()
+
+    assert cfg.keep_awake is False
+    assert cfg.startup_alert is False
+    assert cfg.heartbeat_hours == 6.0

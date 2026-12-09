@@ -435,6 +435,41 @@ def send_job_alert(cfg: AppConfig, label: str, matched_terms: List[str],
         return result
 
 
+def prevent_sleep(enable: bool = True) -> bool:
+    """Chống Windows tự ngủ khi bot đang chạy (hệ thống vẫn thức, màn hình vẫn tắt được).
+
+    Lưu ý: chỉ chặn ngủ do rảnh. Với laptop, đóng nắp có thể vẫn ngủ trừ khi
+    đặt 'Khi đóng nắp' = Không làm gì trong Power Options.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        ES_CONTINUOUS = 0x80000000
+        ES_SYSTEM_REQUIRED = 0x00000001
+        flags = (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) if enable else ES_CONTINUOUS
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+        return True
+    except Exception as exc:
+        LOG.debug("Không đặt được chống ngủ: %s", exc)
+        return False
+
+
+def heartbeat_due(last_ts: float, now_ts: float, hours: float) -> bool:
+    """Đã đến lúc gửi tin 'bot còn sống' chưa."""
+    if hours <= 0:
+        return False
+    return (now_ts - last_ts) >= hours * 3600
+
+
+def notify(cfg: AppConfig, text: str) -> None:
+    """Gửi tin trạng thái qua Telegram, nuốt lỗi để không làm sập vòng lặp."""
+    try:
+        send_telegram_message(cfg, text, parse_mode=None)
+    except Exception as exc:
+        LOG.warning("Không gửi được thông báo Telegram: %s", exc)
+
+
 def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, Any]]] = None):
     visited = load_visited()
     driver = build_webdriver(cfg)
@@ -443,11 +478,26 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
     last_start = time.time()
     last_preview: Dict[str, str] = {}
 
+    last_heartbeat = time.time()
+    cycle_count = 0
+    alert_count = 0
+
     try:
         ensure_logged_in(driver)
 
+        if cfg.keep_awake and prevent_sleep(True):
+            LOG.info("Đã bật chống ngủ cho hệ thống (keep awake).")
+
+        if cfg.startup_alert:
+            mode = "quét sâu" if (rules and cfg.deep_scan) else ("từ khóa" if not rules else "preview")
+            notify(cfg, f"✅ Bot gia sư đã khởi động và đang theo dõi Zalo ({mode}, trong 24h).")
+
         while True:
             try:
+                cycle_count += 1
+                if cfg.keep_awake:
+                    prevent_sleep(True)  # giữ lại cờ chống ngủ mỗi vòng cho chắc
+
                 # Khởi động lại Chrome định kỳ để giải phóng RAM tích tụ theo thời gian.
                 if restart_seconds and (time.time() - last_start) >= restart_seconds:
                     LOG.info("Khởi động lại Chrome sau %d phút để giải phóng RAM", cfg.restart_every_minutes)
@@ -474,6 +524,7 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                             terms.extend(m["matched"])
                         send_job_alert(cfg, label, terms, open_title, seg,
                                        time_str, current_time_str)
+                    alert_count += len(alerts)
                     LOG.info("Quét sâu xong: %d cảnh báo mới", len(alerts))
                 else:
                     # Chế độ nhẹ: chỉ đọc nội dung xem trước ở danh sách.
@@ -498,17 +549,24 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                                     terms.extend(m["matched"])
                                 send_job_alert(cfg, label, terms, chat_name, snippet,
                                                time_str, current_time_str)
+                                alert_count += 1
                         else:
                             for kw in keywords:
                                 if kw in snippet.lower():
                                     send_job_alert(cfg, "Từ khóa", [kw], chat_name, snippet,
                                                    time_str, current_time_str)
+                                    alert_count += 1
                                     break
 
                 if len(visited) > cfg.visited_max:
                     visited = set(list(visited)[-cfg.visited_max:])
 
                 save_visited(visited)
+
+                if heartbeat_due(last_heartbeat, time.time(), cfg.heartbeat_hours):
+                    notify(cfg, f"💓 Bot vẫn đang chạy. Đã quét {cycle_count} vòng, "
+                                f"gửi {alert_count} cảnh báo tính tới giờ.")
+                    last_heartbeat = time.time()
 
             except (WebDriverException, requests.RequestException) as exc:
                 LOG.exception("Temporary Selenium/request error")
@@ -522,5 +580,9 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
             time.sleep(delay)
 
     finally:
+        if cfg.keep_awake:
+            prevent_sleep(False)  # bỏ cờ chống ngủ, trả hệ thống về bình thường
+        if cfg.startup_alert:
+            notify(cfg, "⚠️ Bot gia sư đã dừng vòng theo dõi.")
         LOG.info("Closing WebDriver")
         driver.quit()

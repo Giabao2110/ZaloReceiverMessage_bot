@@ -2,7 +2,7 @@ import json
 import datetime
 from pathlib import Path
 from zalo_selenium import (load_keywords, is_within_24h, normalize_markdown,
-                           split_message_segments)
+                           split_message_segments, heartbeat_due)
 
 
 def test_load_keywords(tmp_path: Path):
@@ -69,3 +69,13 @@ def test_split_message_segments_bo_doan_qua_ngan():
         "TD098 Giáo viên: Toán 12 tại Phú Nhuận"
     ]
     assert split_message_segments("") == []
+
+
+def test_heartbeat_due():
+    # 0 giờ -> tắt heartbeat
+    assert heartbeat_due(0, 10 ** 9, 0) is False
+    # chưa đủ thời gian
+    assert heartbeat_due(1000.0, 1000.0 + 3600, 12) is False
+    # đủ 12 giờ
+    assert heartbeat_due(0.0, 12 * 3600, 12) is True
+    assert heartbeat_due(0.0, 13 * 3600, 12) is True

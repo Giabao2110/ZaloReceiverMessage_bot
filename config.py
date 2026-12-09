@@ -26,6 +26,10 @@ class AppConfig:
     deep_scan: bool = True
     deep_scan_max_chats: int = 15
     bubbles_per_chat: int = 10
+    # Chạy bền trên PC
+    keep_awake: bool = True          # chống Windows tự ngủ khi bot đang chạy
+    startup_alert: bool = True       # gửi Telegram khi bot khởi động
+    heartbeat_hours: float = 12.0    # gửi "bot còn sống" mỗi X giờ (0 = tắt)
 
 
 def load_config() -> AppConfig:
@@ -81,6 +85,16 @@ def load_config() -> AppConfig:
     if bubbles_per_chat < 1:
         bubbles_per_chat = 1
 
+    keep_awake = os.getenv("KEEP_AWAKE", "true").strip().lower() in ("1", "true", "yes")
+    startup_alert = os.getenv("STARTUP_ALERT", "true").strip().lower() in ("1", "true", "yes")
+
+    try:
+        heartbeat_hours = float(os.getenv("HEARTBEAT_HOURS", "12"))
+    except ValueError:
+        heartbeat_hours = 12.0
+    if heartbeat_hours < 0:
+        heartbeat_hours = 0.0
+
     return AppConfig(
         telegram_token=telegram_token,
         telegram_chat_id=telegram_chat_id,
@@ -97,4 +111,7 @@ def load_config() -> AppConfig:
         deep_scan=deep_scan,
         deep_scan_max_chats=deep_scan_max_chats,
         bubbles_per_chat=bubbles_per_chat,
+        keep_awake=keep_awake,
+        startup_alert=startup_alert,
+        heartbeat_hours=heartbeat_hours,
     )

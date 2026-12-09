@@ -130,6 +130,34 @@ Nội dung xem trước ở cột danh sách bị Zalo cắt ngắn nên không 
 
 Lưu ý: mở một nhóm sẽ đánh dấu các tin ở đó là đã đọc trên Zalo của bạn. Bot chỉ mở lại một nhóm khi nhóm đó có tin mới (nội dung xem trước thay đổi), nên không mở lặp lại không cần thiết.
 
+## Chạy bền trên PC (không bị chết âm thầm)
+
+Trước đây bot có thể dừng khi máy tự ngủ ban đêm. Các cải tiến:
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `KEEP_AWAKE` | `true` | Chống Windows tự ngủ khi bot đang chạy (màn hình vẫn tắt được). Với laptop, nếu **đóng nắp** vẫn ngủ thì đặt "Khi đóng nắp = Không làm gì" trong Power Options. |
+| `STARTUP_ALERT` | `true` | Gửi Telegram khi bot khởi động và khi dừng — để bạn biết bot còn sống. |
+| `HEARTBEAT_HOURS` | `12` | Cứ mỗi X giờ gửi một tin "bot vẫn đang chạy" kèm số vòng đã quét. Đặt `0` để tắt. |
+
+**Tự khởi động lại khi crash** — chạy bằng watchdog thay vì gọi python trực tiếp:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_bot.ps1
+```
+
+`run_bot.ps1` sẽ tự bật lại bot mỗi khi nó thoát (crash, Chrome lỗi...). Nhờ `STARTUP_ALERT`, mỗi lần bật lại bạn sẽ nhận một tin Telegram.
+
+**Tự chạy khi mở máy** — đăng ký một lần (không cần quyền admin):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup_autostart.ps1
+```
+
+Lệnh này tạo shortcut trong thư mục Startup của Windows để watchdog tự bật khi bạn đăng nhập. Muốn gỡ: chạy lại với `-Remove`.
+
+> Lưu ý: Zalo Web chỉ cho 1 phiên; nếu bật headless sau khi đã đăng nhập một lần (`SELENIUM_HEADLESS=true`) thì bot chạy nền gọn, không chiếm cửa sổ.
+
 ## Lưu ý
 
 - Nếu dùng headless, test ở đầu bằng `false` trước.
