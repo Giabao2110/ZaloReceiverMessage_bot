@@ -49,11 +49,35 @@ Zalo Web keyword monitor + Telegram alert bot.
    KEYWORD_FILE=keyword_config.json
    ```
 
-4. Tạo `keyword_config.json`:
+4. Cấu hình `keyword_config.json` (xem phần "Bộ luật lọc tin" bên dưới).
 
-   ```json
-   {"keywords": ["online"]}
-   ```
+## Bộ luật lọc tin (keyword_config.json)
+
+Bot hỗ trợ hai chế độ lọc, cùng khai báo trong `keyword_config.json`:
+
+- `keywords`: chế độ cũ, khớp từ khóa đơn lẻ (chỉ dùng khi KHÔNG có `rules`).
+- `rules`: chế độ bộ luật theo tổ hợp điều kiện. Khi có `rules`, bot ưu tiên dùng chế độ này.
+
+Cách hoạt động của một luật:
+
+- Mỗi luật có `all_of` gồm nhiều NHÓM điều kiện. Tin khớp luật khi thỏa **tất cả** các nhóm (AND).
+- Trong một nhóm chỉ cần khớp **một** cụm là đủ (OR).
+- Một tin được báo nếu khớp **bất kỳ** luật nào.
+
+Các loại nhóm:
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `any` | Khớp nếu văn bản chứa bất kỳ cụm nào (so khớp chuỗi con, giữ nguyên dấu tiếng Việt). |
+| `any_word` | Khớp theo ranh giới từ, dùng cho cụm ngắn dễ dính chữ khác (ví dụ `quận 1` không dính `quận 10`). |
+| `none_of` | Nhóm loại trừ: chỉ thỏa khi văn bản **không** chứa cụm nào (ví dụ tách tin offline khỏi tin online). |
+
+Hai luật mặc định đang cấu hình sẵn:
+
+1. **Online cho sinh viên / gia sư tốt nghiệp**: có dấu hiệu dạy online **và** nhắc tới sinh viên hoặc đã tốt nghiệp.
+2. **Offline cho sinh viên nam gần Bình Thạnh**: ở Bình Thạnh / Phú Nhuận / Gò Vấp / Thủ Đức / Quận 1, **và** có sinh viên, **và** ghi rõ yêu cầu nam, **và** không phải lớp online.
+
+Muốn chỉnh phạm vi khu vực, danh sách từ chỉ giới tính, hay thêm luật mới, chỉ cần sửa `keyword_config.json`; không cần đổi mã nguồn.
 
 ## Chạy (Primary)
 
@@ -84,3 +108,4 @@ python main_api.py
 
 - Nếu dùng headless, test ở đầu bằng `false` trước.
 - Kiểm tra quyền và đợi Chrome load xong khi tự động mở.
+câu lệnh để chạy: .\venv\Scripts\python.exe main_selenium.py
