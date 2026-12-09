@@ -67,3 +67,30 @@ def test_visited_max_floor(monkeypatch):
     cfg = load_config()
 
     assert cfg.visited_max == 100
+
+
+def test_deep_scan_defaults(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    for var in ("DEEP_SCAN", "DEEP_SCAN_MAX_CHATS", "BUBBLES_PER_CHAT"):
+        monkeypatch.delenv(var, raising=False)
+
+    cfg = load_config()
+
+    assert cfg.deep_scan is True
+    assert cfg.deep_scan_max_chats == 15
+    assert cfg.bubbles_per_chat == 10
+
+
+def test_deep_scan_overrides(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    monkeypatch.setenv("DEEP_SCAN", "false")
+    monkeypatch.setenv("DEEP_SCAN_MAX_CHATS", "25")
+    monkeypatch.setenv("BUBBLES_PER_CHAT", "4")
+
+    cfg = load_config()
+
+    assert cfg.deep_scan is False
+    assert cfg.deep_scan_max_chats == 25
+    assert cfg.bubbles_per_chat == 4

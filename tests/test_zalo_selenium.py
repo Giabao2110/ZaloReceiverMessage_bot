@@ -1,7 +1,8 @@
 import json
 import datetime
 from pathlib import Path
-from zalo_selenium import load_keywords, is_within_24h, normalize_markdown
+from zalo_selenium import (load_keywords, is_within_24h, normalize_markdown,
+                           split_message_segments)
 
 
 def test_load_keywords(tmp_path: Path):
@@ -44,3 +45,27 @@ def test_normalize_markdown():
     assert "\\]" in normalized
     assert "\\*" in normalized
     assert "\\!" in normalized
+
+
+def test_split_message_segments_tach_nhieu_bai():
+    bubble = (
+        "BD572 Gv: Toán 10\n"
+        "Dc: 138 Bùi Đình Tuý, Bình Thạnh\n"
+        "\n"
+        "BD395 Gv: Toán-Lý-Hoá 9\n"
+        "Dc: 636 Điện Biên Phủ, Bình Thạnh\n"
+        "12:50"
+    )
+    segs = split_message_segments(bubble)
+    assert len(segs) == 2
+    assert segs[0].startswith("BD572")
+    # Dòng giờ cuối "12:50" bị loại khỏi đoạn thứ hai
+    assert "12:50" not in segs[1]
+    assert "Điện Biên Phủ" in segs[1]
+
+
+def test_split_message_segments_bo_doan_qua_ngan():
+    assert split_message_segments("ok\n\nTD098 Giáo viên: Toán 12 tại Phú Nhuận") == [
+        "TD098 Giáo viên: Toán 12 tại Phú Nhuận"
+    ]
+    assert split_message_segments("") == []

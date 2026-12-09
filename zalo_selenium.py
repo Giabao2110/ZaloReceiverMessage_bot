@@ -264,6 +264,117 @@ def collect_recent_messages(driver) -> List[Tuple[str, str, str, str]]:
     return results
 
 
+# --- Quét sâu: mở từng nhóm để đọc toàn bộ nội dung tin ---
+
+OPEN_CHAT_TITLE_SELECTOR = ".threadChat__title"
+CHAT_BUBBLE_SELECTOR = ".chat-message"
+
+
+def split_message_segments(text: str, min_len: int = 15) -> List[str]:
+    """Tách nội dung một bong bóng chat thành từng tin/bài riêng.
+
+    Zalo gộp nhiều bài đăng trong một bong bóng, ngăn nhau bằng dòng trống.
+    Cũng bỏ dòng giờ cuối kiểu "12:50". Chỉ giữ đoạn đủ dài để tránh nhiễu.
+    """
+    segments: List[str] = []
+    for seg in re.split(r"\n\s*\n", text or ""):
+        seg = re.sub(r"\n?\s*\d{1,2}:\d{2}\s*$", "", seg.strip()).strip()
+        if len(seg) >= min_len:
+            segments.append(seg)
+    return segments
+
+
+def get_open_chat_title(driver) -> str:
+    """Lấy tên nhóm/đoạn chat đang mở từ thanh tiêu đề."""
+    try:
+        txt = driver.find_element(By.CSS_SELECTOR, OPEN_CHAT_TITLE_SELECTOR).text.strip()
+        if txt:
+            return txt.split("\n")[0].strip()
+    except (NoSuchElementException, StaleElementReferenceException, WebDriverException):
+        pass
+    return ""
+
+
+def read_open_chat_segments(driver, max_bubbles: int = 10) -> List[str]:
+    """Đọc nội dung đầy đủ của các tin gần nhất trong đoạn chat đang mở."""
+    segments: List[str] = []
+    try:
+        bubbles = driver.find_elements(By.CSS_SELECTOR, CHAT_BUBBLE_SELECTOR)
+    except WebDriverException:
+        return segments
+    for bubble in bubbles[-max_bubbles:]:
+        try:
+            txt = bubble.text.strip()
+        except StaleElementReferenceException:
+            continue
+        if txt:
+            segments.extend(split_message_segments(txt))
+    return segments
+
+
+def open_conversation(driver, mid: str) -> bool:
+    """Bấm mở một hội thoại trong danh sách theo mã định danh (data-id)."""
+    try:
+        for row in driver.find_elements(By.CSS_SELECTOR, "div.msg-item"):
+            try:
+                rid = row.get_attribute("data-id") or row.get_attribute("anim-data-id") or ""
+            except StaleElementReferenceException:
+                continue
+            if rid == mid:
+                try:
+                    driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", row)
+                    row.click()
+                    time.sleep(2.5)
+                    return True
+                except (StaleElementReferenceException, WebDriverException):
+                    return False
+    except WebDriverException:
+        pass
+    return False
+
+
+def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
+              last_preview: Dict[str, str]) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
+    """Mở từng nhóm vừa có tin mới (trong 24h) và đọc đầy đủ để khớp luật.
+
+    Trả về list ``(tên_đoạn_chat, nội_dung, thời_gian, các_luật_khớp)`` cần cảnh báo.
+    Cập nhật ``visited`` (đã xử lý) và ``last_preview`` (preview đã quét) tại chỗ.
+    """
+    alerts: List[Tuple[str, str, str, List[Dict[str, Any]]]] = []
+
+    rows = collect_recent_messages(driver)[: cfg.deep_scan_max_chats]
+    preview_now = {mid: snippet for mid, _name, snippet, _t in rows}
+
+    to_open = [
+        (mid, name, time_str)
+        for mid, name, snippet, time_str in rows
+        if is_within_24h(time_str) and last_preview.get(mid) != snippet
+    ]
+    if to_open:
+        LOG.info("Quét sâu: %d nhóm có tin mới trong 24h cần mở", len(to_open))
+
+    for mid, name, time_str in to_open:
+        if not open_conversation(driver, mid):
+            LOG.debug("Không mở được nhóm: %s", name)
+            continue
+
+        open_title = get_open_chat_title(driver) or name
+        segments = read_open_chat_segments(driver, cfg.bubbles_per_chat)
+
+        for seg in segments:
+            key = f"{mid}|{hash(seg)}"
+            if key in visited:
+                continue
+            visited.add(key)
+            matched = match_rules(seg, rules)
+            if matched:
+                alerts.append((open_title, seg, time_str, matched))
+
+        last_preview[mid] = preview_now.get(mid, "")
+
+    return alerts
+
+
 def normalize_markdown(text: str) -> str:
     escape_chars = ['\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
     for ch in escape_chars:
@@ -330,6 +441,7 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
 
     restart_seconds = max(0, cfg.restart_every_minutes) * 60
     last_start = time.time()
+    last_preview: Dict[str, str] = {}
 
     try:
         ensure_logged_in(driver)
@@ -350,38 +462,48 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                 #driver.refresh()
                 time.sleep(1) # + random.uniform(0.5, 1.5))
 
-                messages = collect_recent_messages(driver)
-                LOG.info("Candidate messages fetched: %d", len(messages))
-
                 current_time_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
-                for mid, chat_name, snippet, time_str in messages:
-                    if not is_within_24h(time_str):
-                        continue
+                if rules and cfg.deep_scan:
+                    # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
+                    alerts = scan_deep(driver, rules, cfg, visited, last_preview)
+                    for open_title, seg, time_str, matched in alerts:
+                        label = " + ".join(m["name"] for m in matched)
+                        terms: List[str] = []
+                        for m in matched:
+                            terms.extend(m["matched"])
+                        send_job_alert(cfg, label, terms, open_title, seg,
+                                       time_str, current_time_str)
+                    LOG.info("Quét sâu xong: %d cảnh báo mới", len(alerts))
+                else:
+                    # Chế độ nhẹ: chỉ đọc nội dung xem trước ở danh sách.
+                    messages = collect_recent_messages(driver)
+                    LOG.info("Candidate messages fetched: %d", len(messages))
+                    for mid, chat_name, snippet, time_str in messages:
+                        if not is_within_24h(time_str):
+                            continue
 
-                    key = f"{mid}|{snippet[:128]}"
-                    if key in visited:
-                        continue
+                        key = f"{mid}|{snippet[:128]}"
+                        if key in visited:
+                            continue
 
-                    visited.add(key)
+                        visited.add(key)
 
-                    if rules:
-                        # Chế độ bộ luật: khớp theo tổ hợp điều kiện.
-                        matched = match_rules(snippet, rules)
-                        if matched:
-                            label = " + ".join(m["name"] for m in matched)
-                            terms: List[str] = []
-                            for m in matched:
-                                terms.extend(m["matched"])
-                            send_job_alert(cfg, label, terms, chat_name, snippet,
-                                           time_str, current_time_str)
-                    else:
-                        # Chế độ cũ: khớp từ khóa đơn lẻ.
-                        for kw in keywords:
-                            if kw in snippet.lower():
-                                send_job_alert(cfg, "Từ khóa", [kw], chat_name, snippet,
+                        if rules:
+                            matched = match_rules(snippet, rules)
+                            if matched:
+                                label = " + ".join(m["name"] for m in matched)
+                                terms = []
+                                for m in matched:
+                                    terms.extend(m["matched"])
+                                send_job_alert(cfg, label, terms, chat_name, snippet,
                                                time_str, current_time_str)
-                                break
+                        else:
+                            for kw in keywords:
+                                if kw in snippet.lower():
+                                    send_job_alert(cfg, "Từ khóa", [kw], chat_name, snippet,
+                                                   time_str, current_time_str)
+                                    break
 
                 if len(visited) > cfg.visited_max:
                     visited = set(list(visited)[-cfg.visited_max:])

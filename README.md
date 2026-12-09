@@ -118,6 +118,18 @@ Ngoài ra bot đã bật sẵn các cờ Chrome giảm bộ nhớ (`--disable-gp
 
 Muốn tối thiểu RAM nhất: sau khi đã đăng nhập Zalo một lần (profile đã lưu), đặt `SELENIUM_HEADLESS=true` để chạy Chrome không giao diện — đây là mức tiết kiệm lớn nhất. Chỉ cần tắt headless (`false`) khi phải quét lại QR.
 
+## Quét sâu (đọc đầy đủ nội dung)
+
+Nội dung xem trước ở cột danh sách bị Zalo cắt ngắn nên không đủ để khớp các tiêu chí chi tiết (khu vực, "sinh viên nam", online/offline). Khi bật quét sâu, bot sẽ mở từng nhóm vừa có tin mới trong 24h, đọc đầy đủ các tin gần nhất rồi mới khớp luật. Cảnh báo Telegram kèm tên nhóm và nội dung đầy đủ.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DEEP_SCAN` | `true` | Bật quét sâu. Đặt `false` để chỉ đọc nội dung xem trước (nhẹ, nhanh hơn nhưng khớp kém chính xác). |
+| `DEEP_SCAN_MAX_CHATS` | `15` | Số hội thoại ở đầu danh sách được xét mỗi vòng. |
+| `BUBBLES_PER_CHAT` | `10` | Số tin gần nhất đọc trong mỗi nhóm khi mở. |
+
+Lưu ý: mở một nhóm sẽ đánh dấu các tin ở đó là đã đọc trên Zalo của bạn. Bot chỉ mở lại một nhóm khi nhóm đó có tin mới (nội dung xem trước thay đổi), nên không mở lặp lại không cần thiết.
+
 ## Lưu ý
 
 - Nếu dùng headless, test ở đầu bằng `false` trước.

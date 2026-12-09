@@ -22,6 +22,10 @@ class AppConfig:
     disable_images: bool = True
     restart_every_minutes: int = 180
     visited_max: int = 5000
+    # Quét sâu: mở từng nhóm có tin mới để đọc đầy đủ nội dung (thay vì chỉ preview)
+    deep_scan: bool = True
+    deep_scan_max_chats: int = 15
+    bubbles_per_chat: int = 10
 
 
 def load_config() -> AppConfig:
@@ -61,6 +65,22 @@ def load_config() -> AppConfig:
     if visited_max < 100:
         visited_max = 100
 
+    deep_scan = os.getenv("DEEP_SCAN", "true").strip().lower() in ("1", "true", "yes")
+
+    try:
+        deep_scan_max_chats = int(os.getenv("DEEP_SCAN_MAX_CHATS", "15"))
+    except ValueError:
+        deep_scan_max_chats = 15
+    if deep_scan_max_chats < 1:
+        deep_scan_max_chats = 1
+
+    try:
+        bubbles_per_chat = int(os.getenv("BUBBLES_PER_CHAT", "10"))
+    except ValueError:
+        bubbles_per_chat = 10
+    if bubbles_per_chat < 1:
+        bubbles_per_chat = 1
+
     return AppConfig(
         telegram_token=telegram_token,
         telegram_chat_id=telegram_chat_id,
@@ -74,4 +94,7 @@ def load_config() -> AppConfig:
         disable_images=disable_images,
         restart_every_minutes=restart_every_minutes,
         visited_max=visited_max,
+        deep_scan=deep_scan,
+        deep_scan_max_chats=deep_scan_max_chats,
+        bubbles_per_chat=bubbles_per_chat,
     )
