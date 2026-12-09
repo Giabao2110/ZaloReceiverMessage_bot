@@ -206,59 +206,59 @@ def is_within_24h(time_str: str) -> bool:
 
 
 def collect_recent_messages(driver) -> List[Tuple[str, str, str, str]]:
-    results = []
+    """Đọc danh sách hội thoại bên trái của Zalo Web.
 
-    # 1. Thu thập tin nhắn từ đoạn chat đang mở
-    try:
-        active_msgs = driver.find_elements(By.CSS_SELECTOR, "div[class*='msg'], div[class*='Message'], div[class*='bubble']")
-        for el in active_msgs[-50:]:
-            try:
-                txt = el.text.strip()
-                if txt:
-                    msg_id = el.get_attribute("id") or el.get_attribute("data-id") or ""
-                    key = f"active-{msg_id}-{hash(txt)}"
-                    results.append((key, "[Đoạn chat đang mở]", txt, "Hiện tại"))
-            except (NoSuchElementException, StaleElementReferenceException):
-                continue
-        if results:
-            LOG.info("Đọc %d tin nhắn từ đoạn chat đang mở", len(results))
-    except Exception as exc:
-        LOG.debug("Lỗi đọc đoạn chat đang mở: %s", exc)
+    Mỗi hàng ``div.msg-item`` là một hội thoại, gồm tên nhóm/đoạn chat, nội dung
+    xem trước của tin mới nhất và thời gian. Trả về list các bộ
+    ``(mã_định_danh, tên_đoạn_chat, nội_dung, thời_gian)``.
+    """
+    results: List[Tuple[str, str, str, str]] = []
 
-    # 2. Thu thập tin nhắn xem trước từ danh sách hội thoại bên trái
     try:
-        message_elements = driver.find_elements(By.XPATH, "//div[contains(@class,'chat-item') or contains(@class,'conversation-item') or contains(@class,'chatListItem') or contains(@class,'chatItem')]")
-        chat_list_count = 0
-        for el in message_elements[:40]:
+        rows = driver.find_elements(By.CSS_SELECTOR, "div.msg-item")
+        count = 0
+        for row in rows[:60]:
             try:
+                # Tên đoạn chat / nhóm
+                try:
+                    chat_name = row.find_element(By.CSS_SELECTOR, ".conv-item-title__name").text.strip()
+                except (NoSuchElementException, StaleElementReferenceException):
+                    chat_name = ""
+
+                # Nội dung xem trước (tên người gửi + đầu tin nhắn)
                 snippet = ""
-                sender = ""
-                time_str = "N/A"
-                try:
-                    snippet = el.find_element(By.XPATH, ".//div[contains(@class,'last-message') or contains(@class,'snippet') or .//span[contains(@class,'message')]]").text.strip()
-                except (NoSuchElementException, StaleElementReferenceException):
-                    pass
+                for sel in (".z-conv-message__preview-message",
+                            ".conv-item-body__main",
+                            ".conv-item-body"):
+                    try:
+                        snippet = row.find_element(By.CSS_SELECTOR, sel).text.strip()
+                        if snippet:
+                            break
+                    except (NoSuchElementException, StaleElementReferenceException):
+                        continue
 
-                try:
-                    sender = el.find_element(By.XPATH, ".//div[contains(@class,'title') or contains(@class,'name') or contains(@class,'chat-title') or contains(@class,'username')]").text.strip()
-                except (NoSuchElementException, StaleElementReferenceException):
-                    pass
+                if not snippet:
+                    continue
 
+                # Thời gian tin mới nhất
                 try:
-                    time_str = el.find_element(By.XPATH, ".//*[contains(@class,'time') or contains(@class,'date')]").text.strip()
+                    time_str = row.find_element(By.CSS_SELECTOR, ".preview-time").text.strip() or "N/A"
                 except (NoSuchElementException, StaleElementReferenceException):
-                    pass
+                    time_str = "N/A"
 
-                if snippet:
-                    mid = el.get_attribute("data-id") or el.get_attribute("id") or f"{hash(sender + snippet)}"
-                    results.append((mid, sender or "[chat list]", snippet, time_str))
-                    chat_list_count += 1
+                mid = (row.get_attribute("data-id")
+                       or row.get_attribute("anim-data-id")
+                       or str(hash(chat_name + snippet)))
+                results.append((mid, chat_name or "[không rõ đoạn chat]", snippet, time_str))
+                count += 1
             except (NoSuchElementException, StaleElementReferenceException):
                 continue
 
-        if chat_list_count:
-            LOG.info("Đọc %d tin nhắn từ danh sách hội thoại", chat_list_count)
-    except Exception as exc:
+        if count:
+            LOG.info("Đọc %d hội thoại từ danh sách", count)
+        else:
+            LOG.warning("Không đọc được hội thoại nào (có thể Zalo đã đổi giao diện).")
+    except Exception:
         LOG.exception("Lỗi đọc danh sách hội thoại")
 
     return results
