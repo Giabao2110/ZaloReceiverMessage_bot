@@ -30,3 +30,40 @@ def test_load_config_missing_value(monkeypatch):
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     with pytest.raises(RuntimeError):
         load_config()
+
+
+def test_ram_option_defaults(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    for var in ("DISABLE_IMAGES", "RESTART_EVERY_MINUTES", "VISITED_MAX"):
+        monkeypatch.delenv(var, raising=False)
+
+    cfg = load_config()
+
+    assert cfg.disable_images is True
+    assert cfg.restart_every_minutes == 180
+    assert cfg.visited_max == 5000
+
+
+def test_ram_option_overrides(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    monkeypatch.setenv("DISABLE_IMAGES", "false")
+    monkeypatch.setenv("RESTART_EVERY_MINUTES", "0")
+    monkeypatch.setenv("VISITED_MAX", "2000")
+
+    cfg = load_config()
+
+    assert cfg.disable_images is False
+    assert cfg.restart_every_minutes == 0
+    assert cfg.visited_max == 2000
+
+
+def test_visited_max_floor(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    monkeypatch.setenv("VISITED_MAX", "10")
+
+    cfg = load_config()
+
+    assert cfg.visited_max == 100

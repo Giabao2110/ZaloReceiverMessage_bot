@@ -18,6 +18,10 @@ class AppConfig:
     max_scan_delay: float
     selenium_headless: bool
     keyword_file: str
+    # Các tuỳ chọn tiết kiệm RAM (có mặc định để giữ tương thích)
+    disable_images: bool = True
+    restart_every_minutes: int = 180
+    visited_max: int = 5000
 
 
 def load_config() -> AppConfig:
@@ -43,6 +47,20 @@ def load_config() -> AppConfig:
     selenium_headless = os.getenv("SELENIUM_HEADLESS", "false").strip().lower() in ("1", "true", "yes")
     keyword_file = os.getenv("KEYWORD_FILE", "keyword_config.json")
 
+    disable_images = os.getenv("DISABLE_IMAGES", "true").strip().lower() in ("1", "true", "yes")
+
+    try:
+        restart_every_minutes = int(os.getenv("RESTART_EVERY_MINUTES", "180"))
+    except ValueError:
+        restart_every_minutes = 180
+
+    try:
+        visited_max = int(os.getenv("VISITED_MAX", "5000"))
+    except ValueError:
+        visited_max = 5000
+    if visited_max < 100:
+        visited_max = 100
+
     return AppConfig(
         telegram_token=telegram_token,
         telegram_chat_id=telegram_chat_id,
@@ -53,4 +71,7 @@ def load_config() -> AppConfig:
         max_scan_delay=max_delay,
         selenium_headless=selenium_headless,
         keyword_file=keyword_file,
+        disable_images=disable_images,
+        restart_every_minutes=restart_every_minutes,
+        visited_max=visited_max,
     )

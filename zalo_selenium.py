@@ -78,6 +78,28 @@ def build_webdriver(cfg: AppConfig):
     options.add_argument("--disable-extensions")
     options.add_argument("--start-maximized")
 
+    # --- Cờ giảm RAM/overhead (an toàn với việc quét văn bản) ---
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-software-rasterizer")
+    options.add_argument("--disable-background-networking")
+    options.add_argument("--disable-default-apps")
+    options.add_argument("--disable-sync")
+    options.add_argument("--disable-translate")
+    options.add_argument("--disable-component-update")
+    options.add_argument("--no-first-run")
+    options.add_argument("--no-default-browser-check")
+    options.add_argument("--mute-audio")
+    options.add_argument("--renderer-process-limit=1")
+    options.add_argument("--disable-features=Translate,MediaRouter,OptimizationHints")
+
+    # Không chờ tải hết tài nguyên phụ (ảnh, script nền) -> phản hồi nhanh, ít bộ nhớ chờ.
+    options.page_load_strategy = "eager"
+
+    # Tắt tải ảnh: tin nhắn vẫn hiển thị văn bản đầy đủ nên không ảnh hưởng việc quét.
+    if cfg.disable_images:
+        options.add_argument("--blink-settings=imagesEnabled=false")
+        LOG.info("Đã tắt tải ảnh để tiết kiệm RAM và băng thông")
+
     if cfg.selenium_headless:
         LOG.info("Selenium headless mode enabled")
         options.add_argument("--headless=new")
@@ -283,11 +305,25 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
     visited = load_visited()
     driver = build_webdriver(cfg)
 
+    restart_seconds = max(0, cfg.restart_every_minutes) * 60
+    last_start = time.time()
+
     try:
         ensure_logged_in(driver)
 
         while True:
             try:
+                # Khởi động lại Chrome định kỳ để giải phóng RAM tích tụ theo thời gian.
+                if restart_seconds and (time.time() - last_start) >= restart_seconds:
+                    LOG.info("Khởi động lại Chrome sau %d phút để giải phóng RAM", cfg.restart_every_minutes)
+                    try:
+                        driver.quit()
+                    except Exception:
+                        pass
+                    driver = build_webdriver(cfg)
+                    ensure_logged_in(driver)
+                    last_start = time.time()
+
                 #driver.refresh()
                 time.sleep(1) # + random.uniform(0.5, 1.5))
 
@@ -324,13 +360,16 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                                                time_str, current_time_str)
                                 break
 
-                if len(visited) > 10000:
-                    visited = set(list(visited)[-5000:])
-                
+                if len(visited) > cfg.visited_max:
+                    visited = set(list(visited)[-cfg.visited_max:])
+
                 save_visited(visited)
 
             except (WebDriverException, requests.RequestException) as exc:
                 LOG.exception("Temporary Selenium/request error")
+                time.sleep(random.uniform(10, 20))
+            except Exception:
+                LOG.exception("Lỗi không mong đợi trong vòng lặp, sẽ thử lại")
                 time.sleep(random.uniform(10, 20))
 
             delay = random.uniform(cfg.min_scan_delay, cfg.max_scan_delay)

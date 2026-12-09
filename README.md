@@ -104,6 +104,20 @@ python main_api.py
 - `system.log` chứa log Selenium
 - Telegram should receive message alerts when keyword appear in Zalo chat
 
+## Tiết kiệm RAM
+
+Phần tốn RAM nhất là tiến trình Chrome do Selenium mở (không phải mã Python). Các tuỳ chọn trong `.env`:
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DISABLE_IMAGES` | `true` | Tắt tải ảnh trong Chrome. Tin nhắn vẫn hiển thị văn bản đầy đủ nên không ảnh hưởng việc quét từ khóa, nhưng giảm đáng kể RAM và băng thông. |
+| `RESTART_EVERY_MINUTES` | `180` | Tự khởi động lại Chrome sau mỗi khoảng này để giải phóng RAM tích tụ khi chạy dài ngày. Đặt `0` để tắt. Vì dùng profile cố định nên lần đăng nhập lại không cần quét QR. |
+| `VISITED_MAX` | `5000` | Số khóa tin đã xử lý giữ trong bộ nhớ và `visited.json`. Giảm xuống (ví dụ `2000`) để nhẹ hơn nữa. |
+
+Ngoài ra bot đã bật sẵn các cờ Chrome giảm bộ nhớ (`--disable-gpu`, tắt dịch vụ nền, giới hạn tiến trình renderer...) và dùng chiến lược tải trang `eager`.
+
+Muốn tối thiểu RAM nhất: sau khi đã đăng nhập Zalo một lần (profile đã lưu), đặt `SELENIUM_HEADLESS=true` để chạy Chrome không giao diện — đây là mức tiết kiệm lớn nhất. Chỉ cần tắt headless (`false`) khi phải quét lại QR.
+
 ## Lưu ý
 
 - Nếu dùng headless, test ở đầu bằng `false` trước.
