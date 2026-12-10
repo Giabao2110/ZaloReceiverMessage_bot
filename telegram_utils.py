@@ -14,12 +14,13 @@ def send_telegram_message(config: AppConfig, text: str, parse_mode: str = "Markd
         raise ValueError("Telegram token or chat ID is missing")
 
     url = f"https://api.telegram.org/bot{config.telegram_token}/sendMessage"
-    payload = {
+    payload: Dict[str, Any] = {
         "chat_id": config.telegram_chat_id,
         "text": text,
-        "parse_mode": parse_mode,
         "disable_web_page_preview": True,
     }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
 
     try:
         r = requests.post(url, json=payload, timeout=15)

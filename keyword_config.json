@@ -1,5 +1,91 @@
 {
   "keywords": [
     "online"
+  ],
+  "rules": [
+    {
+      "name": "Online cho sinh vien / gia su tot nghiep",
+      "all_of": [
+        {
+          "any": [
+            "online",
+            "trực tuyến",
+            "dạy trực tuyến",
+            "dạy online",
+            "học online",
+            "qua mạng",
+            "qua zoom",
+            "zoom",
+            "google meet",
+            "ms teams",
+            "qua zalo",
+            "qua skype"
+          ]
+        },
+        {
+          "any": [
+            "sinh viên",
+            "sv",
+            "tốt nghiệp",
+            "đã tốt nghiệp",
+            "ra trường",
+            "cử nhân"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Offline cho sinh vien nam gan Binh Thanh",
+      "all_of": [
+        {
+          "any_word": [
+            "bình thạnh",
+            "quận bình thạnh",
+            "phú nhuận",
+            "gò vấp",
+            "thủ đức",
+            "quận 1",
+            "q.1"
+          ]
+        },
+        {
+          "any": [
+            "sinh viên",
+            "sv"
+          ]
+        },
+        {
+          "any": [
+            "sinh viên nam",
+            "sv nam",
+            "nam sv",
+            "nam sinh",
+            "bạn nam",
+            "ưu tiên nam",
+            "ưu tiên sv nam",
+            "ưu tiên sinh viên nam",
+            "cần nam",
+            "yêu cầu nam",
+            "giới tính nam",
+            "gt nam",
+            "gt: nam",
+            "nam giới",
+            "gia sư nam",
+            "gs nam",
+            "gv nam"
+          ]
+        },
+        {
+          "none_of": [
+            "online",
+            "trực tuyến",
+            "dạy trực tuyến",
+            "dạy online",
+            "học online",
+            "qua mạng"
+          ]
+        }
+      ]
+    }
   ]
 }
