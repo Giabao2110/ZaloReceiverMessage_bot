@@ -2,7 +2,8 @@ import json
 import datetime
 from pathlib import Path
 from zalo_selenium import (load_keywords, is_within_24h, normalize_markdown,
-                           split_message_segments, heartbeat_due)
+                           split_message_segments, heartbeat_due,
+                           repair_corrupt_profile_files)
 
 
 def test_load_keywords(tmp_path: Path):
@@ -79,3 +80,27 @@ def test_heartbeat_due():
     # đủ 12 giờ
     assert heartbeat_due(0.0, 12 * 3600, 12) is True
     assert heartbeat_due(0.0, 13 * 3600, 12) is True
+
+
+def test_repair_corrupt_profile_files(tmp_path: Path):
+    default = tmp_path / "Default"
+    default.mkdir()
+
+    empty_pref = default / "Preferences"
+    empty_pref.write_text("", encoding="utf-8")           # 0 byte -> hỏng
+
+    bad_json = default / "Secure Preferences"
+    bad_json.write_text("{not valid", encoding="utf-8")   # JSON hỏng
+
+    good_state = tmp_path / "Local State"
+    good_state.write_text(json.dumps({"a": 1}), encoding="utf-8")  # hợp lệ -> giữ
+
+    # File quan trọng chứa đăng nhập, không được đụng tới
+    (default / "Cookies").write_bytes(b"\x00binary-sqlite")
+
+    repair_corrupt_profile_files(tmp_path)
+
+    assert not empty_pref.exists()      # file rỗng bị xóa
+    assert not bad_json.exists()        # JSON hỏng bị xóa
+    assert good_state.exists()          # JSON hợp lệ được giữ
+    assert (default / "Cookies").exists()  # dữ liệu đăng nhập được giữ nguyên

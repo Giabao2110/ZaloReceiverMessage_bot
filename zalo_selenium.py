@@ -57,6 +57,42 @@ def load_keywords(keyword_file: str) -> Set[str]:
         return set()
 
 
+def repair_corrupt_profile_files(user_path: Path) -> None:
+    """Xóa các file JSON cấu hình bị rỗng/hỏng trong profile Chrome.
+
+    Khi máy ngủ/crash/mất điện làm Chrome tắt đột ngột, các file như
+    'Preferences' có thể bị cắt cụt còn 0 byte. Lúc đó Chrome báo
+    'cannot parse internal JSON template: EOF...' và không tạo được session,
+    khiến bot kẹt vòng lặp khởi động lại. Các file này được Chrome tự tạo lại
+    với giá trị mặc định, và KHÔNG chứa phiên đăng nhập (đăng nhập nằm trong
+    Cookies / Local Storage / IndexedDB), nên xóa đi là an toàn.
+    """
+    candidates = [
+        user_path / "Local State",
+        user_path / "Default" / "Preferences",
+        user_path / "Default" / "Secure Preferences",
+    ]
+    for cfg_file in candidates:
+        if not cfg_file.exists():
+            continue
+        corrupt = False
+        try:
+            if cfg_file.stat().st_size == 0:
+                corrupt = True
+            else:
+                with cfg_file.open("r", encoding="utf-8") as fh:
+                    json.load(fh)
+        except (OSError, ValueError):
+            corrupt = True
+        if corrupt:
+            try:
+                cfg_file.unlink()
+                LOG.warning("Đã xóa file cấu hình hỏng trong profile (Chrome sẽ tạo lại): %s",
+                            cfg_file.name)
+            except OSError as exc:
+                LOG.warning("Không xóa được file cấu hình hỏng %s: %s", cfg_file.name, exc)
+
+
 def build_webdriver(cfg: AppConfig):
     options = Options()
     user_data = cfg.chrome_user_data_dir or get_default_profile_dir()
@@ -70,6 +106,9 @@ def build_webdriver(cfg: AppConfig):
                 LOG.info("Đã dọn dẹp file lock cũ: %s", lock_candidate)
             except OSError:
                 LOG.warning("File %s đang bị chiếm dụng bởi tiến trình Chrome khác.", lock_candidate.name)
+
+    # Tự sửa profile nếu file cấu hình JSON bị hỏng do tắt máy đột ngột
+    repair_corrupt_profile_files(user_path)
 
     options.add_argument(f"--user-data-dir={user_data}")
     options.add_argument("--remote-debugging-port=0")
