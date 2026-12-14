@@ -28,6 +28,8 @@ from selenium.webdriver.common.by import By
 from webdriver_manager.chrome import ChromeDriverManager
 
 from telegram_utils import send_telegram_message
+from telegram_commands import (BotRuntime, prime_offset, process_commands,
+                               wait_with_commands)
 from config import AppConfig
 from job_filter import match_rules
 
@@ -518,24 +520,28 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
     last_preview: Dict[str, str] = {}
 
     last_heartbeat = time.time()
-    cycle_count = 0
-    alert_count = 0
+    state = BotRuntime()
+    # Bỏ qua các lệnh Telegram cũ tồn đọng trước khi bot khởi động.
+    prime_offset(cfg, state)
 
     try:
-        ensure_logged_in(driver)
+        state.logged_in = ensure_logged_in(driver)
 
         if cfg.keep_awake and prevent_sleep(True):
             LOG.info("Đã bật chống ngủ cho hệ thống (keep awake).")
 
         if cfg.startup_alert:
             mode = "quét sâu" if (rules and cfg.deep_scan) else ("từ khóa" if not rules else "preview")
-            notify(cfg, f"✅ Bot gia sư đã khởi động và đang theo dõi Zalo ({mode}, trong 24h).")
+            notify(cfg, f"✅ Bot gia sư đã khởi động và đang theo dõi Zalo ({mode}, trong 24h).\n"
+                        f"Gõ /help để xem các lệnh điều khiển.")
 
         while True:
             try:
-                cycle_count += 1
                 if cfg.keep_awake:
                     prevent_sleep(True)  # giữ lại cờ chống ngủ mỗi vòng cho chắc
+
+                # Xử lý lệnh điều khiển gửi từ Telegram (/status, /scan, /pause...).
+                process_commands(cfg, state)
 
                 # Khởi động lại Chrome định kỳ để giải phóng RAM tích tụ theo thời gian.
                 if restart_seconds and (time.time() - last_start) >= restart_seconds:
@@ -545,66 +551,75 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                     except Exception:
                         pass
                     driver = build_webdriver(cfg)
-                    ensure_logged_in(driver)
+                    state.logged_in = ensure_logged_in(driver)
                     last_start = time.time()
 
-                #driver.refresh()
-                time.sleep(1) # + random.uniform(0.5, 1.5))
-
-                current_time_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-
-                if rules and cfg.deep_scan:
-                    # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
-                    alerts = scan_deep(driver, rules, cfg, visited, last_preview)
-                    for open_title, seg, time_str, matched in alerts:
-                        label = " + ".join(m["name"] for m in matched)
-                        terms: List[str] = []
-                        for m in matched:
-                            terms.extend(m["matched"])
-                        send_job_alert(cfg, label, terms, open_title, seg,
-                                       time_str, current_time_str)
-                    alert_count += len(alerts)
-                    LOG.info("Quét sâu xong: %d cảnh báo mới", len(alerts))
+                # Đang tạm dừng và không có yêu cầu quét ngay -> bỏ qua vòng quét này.
+                if state.paused and not state.scan_now:
+                    pass
                 else:
-                    # Chế độ nhẹ: chỉ đọc nội dung xem trước ở danh sách.
-                    messages = collect_recent_messages(driver)
-                    LOG.info("Candidate messages fetched: %d", len(messages))
-                    for mid, chat_name, snippet, time_str in messages:
-                        if not is_within_24h(time_str):
-                            continue
+                    state.scan_now = False
+                    state.cycle_count += 1
 
-                        key = f"{mid}|{snippet[:128]}"
-                        if key in visited:
-                            continue
+                    #driver.refresh()
+                    time.sleep(1) # + random.uniform(0.5, 1.5))
 
-                        visited.add(key)
+                    current_time_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
-                        if rules:
-                            matched = match_rules(snippet, rules)
-                            if matched:
-                                label = " + ".join(m["name"] for m in matched)
-                                terms = []
-                                for m in matched:
-                                    terms.extend(m["matched"])
-                                send_job_alert(cfg, label, terms, chat_name, snippet,
-                                               time_str, current_time_str)
-                                alert_count += 1
-                        else:
-                            for kw in keywords:
-                                if kw in snippet.lower():
-                                    send_job_alert(cfg, "Từ khóa", [kw], chat_name, snippet,
+                    if rules and cfg.deep_scan:
+                        # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
+                        alerts = scan_deep(driver, rules, cfg, visited, last_preview)
+                        for open_title, seg, time_str, matched in alerts:
+                            label = " + ".join(m["name"] for m in matched)
+                            terms: List[str] = []
+                            for m in matched:
+                                terms.extend(m["matched"])
+                            send_job_alert(cfg, label, terms, open_title, seg,
+                                           time_str, current_time_str)
+                        state.alert_count += len(alerts)
+                        LOG.info("Quét sâu xong: %d cảnh báo mới", len(alerts))
+                    else:
+                        # Chế độ nhẹ: chỉ đọc nội dung xem trước ở danh sách.
+                        messages = collect_recent_messages(driver)
+                        LOG.info("Candidate messages fetched: %d", len(messages))
+                        for mid, chat_name, snippet, time_str in messages:
+                            if not is_within_24h(time_str):
+                                continue
+
+                            key = f"{mid}|{snippet[:128]}"
+                            if key in visited:
+                                continue
+
+                            visited.add(key)
+
+                            if rules:
+                                matched = match_rules(snippet, rules)
+                                if matched:
+                                    label = " + ".join(m["name"] for m in matched)
+                                    terms = []
+                                    for m in matched:
+                                        terms.extend(m["matched"])
+                                    send_job_alert(cfg, label, terms, chat_name, snippet,
                                                    time_str, current_time_str)
-                                    alert_count += 1
-                                    break
+                                    state.alert_count += 1
+                            else:
+                                for kw in keywords:
+                                    if kw in snippet.lower():
+                                        send_job_alert(cfg, "Từ khóa", [kw], chat_name, snippet,
+                                                       time_str, current_time_str)
+                                        state.alert_count += 1
+                                        break
 
-                if len(visited) > cfg.visited_max:
-                    visited = set(list(visited)[-cfg.visited_max:])
+                    state.last_scan_ts = time.time()
 
-                save_visited(visited)
+                    if len(visited) > cfg.visited_max:
+                        visited = set(list(visited)[-cfg.visited_max:])
+
+                    save_visited(visited)
 
                 if heartbeat_due(last_heartbeat, time.time(), cfg.heartbeat_hours):
-                    notify(cfg, f"💓 Bot vẫn đang chạy. Đã quét {cycle_count} vòng, "
-                                f"gửi {alert_count} cảnh báo tính tới giờ.")
+                    notify(cfg, f"💓 Bot vẫn đang chạy. Đã quét {state.cycle_count} vòng, "
+                                f"gửi {state.alert_count} cảnh báo tính tới giờ.")
                     last_heartbeat = time.time()
 
             except (WebDriverException, requests.RequestException) as exc:
@@ -616,7 +631,8 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
 
             delay = random.uniform(cfg.min_scan_delay, cfg.max_scan_delay)
             LOG.info("Sleeping for %.1f seconds", delay)
-            time.sleep(delay)
+            # Vẫn lắng nghe lệnh Telegram trong lúc chờ; trả về sớm nếu có /scan.
+            wait_with_commands(cfg, state, delay)
 
     finally:
         if cfg.keep_awake:
