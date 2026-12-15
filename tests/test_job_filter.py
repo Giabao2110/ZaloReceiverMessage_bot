@@ -1,7 +1,8 @@
 import json
 from pathlib import Path
 
-from job_filter import match_rules, load_rules, _group_matches
+from job_filter import (match_rules, load_rules, _group_matches,
+                        classify_mode, load_mode_markers)
 
 
 # --- Kiểm tra từng nhóm điều kiện ---
@@ -106,3 +107,39 @@ def test_offline_rule_wrong_area():
     # Có sinh viên nam nhưng ở khu vực xa, ngoài danh sách -> không khớp
     text = "Cần sinh viên nam dạy kèm tại Quận 12"
     assert all("Offline" not in n for n in rule_names(text))
+
+
+# --- Phân loại nhanh online / offline cho lệnh /online, /offline ---
+
+MARKERS = load_mode_markers(CONFIG)
+
+
+def test_classify_online():
+    assert classify_mode("Cần gia sư dạy online môn Toán lớp 9", MARKERS) == "online"
+    assert classify_mode("Lớp dạy trực tuyến qua Zoom cho học sinh", MARKERS) == "online"
+
+
+def test_classify_offline():
+    assert classify_mode("Cần gia sư dạy kèm tại nhà ở Bình Thạnh", MARKERS) == "offline"
+    assert classify_mode("Lớp dạy tại trung tâm quận Phú Nhuận", MARKERS) == "offline"
+
+
+def test_classify_online_wins_when_both():
+    # Vừa online vừa có địa chỉ -> ưu tiên online
+    assert classify_mode("Dạy online, nhà ở Gò Vấp, môn Lý", MARKERS) == "online"
+    assert classify_mode("Lớp online cho học sinh, địa chỉ Bình Thạnh", MARKERS) == "online"
+
+
+def test_classify_none_when_not_a_class():
+    # Không có dấu hiệu lớp học -> bỏ qua
+    assert classify_mode("mọi người ơi cho hỏi thăm chút", MARKERS) is None
+
+
+def test_classify_none_when_no_mode_marker():
+    # Là tin lớp nhưng không nói hình thức học -> không xếp loại được
+    assert classify_mode("Cần gia sư môn Toán lương 200k/buổi", MARKERS) is None
+
+
+def test_load_mode_markers_has_keys():
+    assert set(MARKERS) >= {"online", "offline", "class"}
+    assert "online" in MARKERS["online"]

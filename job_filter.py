@@ -101,6 +101,66 @@ def match_rules(text: str, rules: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return results
 
 
+# --- Phân loại nhanh lớp Online / Offline cho lệnh /online, /offline ---
+
+# Dấu hiệu mặc định; có thể ghi đè bằng khối "mode_markers" trong keyword_config.json.
+DEFAULT_MODE_MARKERS: Dict[str, List[str]] = {
+    "online": [
+        "online", "trực tuyến", "truc tuyen", "dạy online", "học online",
+        "dạy trực tuyến", "qua mạng", "qua zoom", "zoom", "google meet",
+        "ms teams", "qua zalo", "qua skype", "skype", "qua video call",
+    ],
+    "offline": [
+        "offline", "tại nhà", "dạy tại nhà", "đến nhà", "tại trung tâm",
+        "địa chỉ", "đ/c", "gần nhà", "khu vực", "quận", "phường", "đường",
+        "bình thạnh", "phú nhuận", "gò vấp", "thủ đức", "tân bình", "tân phú",
+        "bình tân", "nhà hs", "nhà học sinh",
+    ],
+    # Chỉ xét những đoạn trông giống tin tuyển lớp để bớt nhiễu (phải chứa ít
+    # nhất một trong các cụm này). Để rỗng nếu muốn tắt bộ lọc này.
+    "class": [
+        "lớp", "dạy", "gia sư", "học sinh", "kèm", "môn", "lương", "buổi",
+    ],
+}
+
+
+def load_mode_markers(keyword_file: str) -> Dict[str, List[str]]:
+    """Đọc dấu hiệu online/offline/class từ cấu hình, dùng mặc định nếu thiếu."""
+    markers: Dict[str, List[str]] = {k: list(v) for k, v in DEFAULT_MODE_MARKERS.items()}
+    path = Path(keyword_file)
+    if not path.exists():
+        return markers
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return markers
+    custom = data.get("mode_markers")
+    if isinstance(custom, dict):
+        for key in ("online", "offline", "class"):
+            vals = custom.get(key)
+            if isinstance(vals, list):
+                markers[key] = [str(v).lower() for v in vals if str(v).strip()]
+    return markers
+
+
+def classify_mode(text: str, markers: Dict[str, List[str]]) -> Optional[str]:
+    """Phân loại một đoạn tin thành 'online' hoặc 'offline'.
+
+    Trả ``None`` nếu đoạn không giống tin tuyển lớp, hoặc không có dấu hiệu
+    hình thức học nào. Nếu một tin vừa có dấu online vừa có địa chỉ (dạng
+    'online/offline'), ưu tiên xếp vào 'online'.
+    """
+    low = (text or "").lower()
+    class_markers = markers.get("class") or []
+    if class_markers and not any(m in low for m in class_markers):
+        return None
+    if any(m in low for m in markers.get("online", [])):
+        return "online"
+    if any(m in low for m in markers.get("offline", [])):
+        return "offline"
+    return None
+
+
 def load_rules(keyword_file: str) -> List[Dict[str, Any]]:
     """Đọc danh sách luật từ file JSON cấu hình. Lỗi -> trả danh sách rỗng."""
     path = Path(keyword_file)

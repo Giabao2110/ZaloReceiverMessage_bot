@@ -29,9 +29,9 @@ from webdriver_manager.chrome import ChromeDriverManager
 
 from telegram_utils import send_telegram_message
 from telegram_commands import (BotRuntime, prime_offset, process_commands,
-                               wait_with_commands)
+                               send_filter_reply, wait_with_commands)
 from config import AppConfig
-from job_filter import match_rules
+from job_filter import classify_mode, load_mode_markers, match_rules
 
 LOG = logging.getLogger(__name__)
 
@@ -416,6 +416,50 @@ def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
     return alerts
 
 
+def _norm_title(s: str) -> str:
+    """Chuẩn hóa tên nhóm để so khớp (bỏ khoảng trắng thừa, về chữ thường)."""
+    return " ".join((s or "").split()).lower()
+
+
+def scan_filter_mode(driver, cfg: AppConfig, mode: str,
+                     markers: Dict[str, List[str]]
+                     ) -> List[Tuple[str, str, str]]:
+    """Mở các nhóm có tin trong 24h, lọc riêng lớp ``mode`` ('online'/'offline').
+
+    Trả về list ``(tên_nhóm, nội_dung, thời_gian)`` các lớp khớp hình thức học.
+    Có kiểm tra tên nhóm đang mở khớp với nhóm định mở để tránh đọc nhầm khi
+    một nhóm spam liên tục nhảy lên đầu danh sách.
+    """
+    results: List[Tuple[str, str, str]] = []
+    seen_segs: Set[str] = set()
+
+    rows = collect_recent_messages(driver)[: cfg.deep_scan_max_chats]
+    to_open = [(mid, name, t) for mid, name, _snip, t in rows if is_within_24h(t)]
+    LOG.info("Lọc %s: mở %d nhóm có tin trong 24h", mode, len(to_open))
+
+    for mid, name, time_str in to_open:
+        if not open_conversation(driver, mid):
+            continue
+
+        open_title = get_open_chat_title(driver)
+        # Nếu mở nhầm sang nhóm khác (do danh sách xáo trộn), bỏ qua để khỏi
+        # gán nội dung sai tên nhóm.
+        if open_title and name and _norm_title(open_title) != _norm_title(name):
+            LOG.debug("Bỏ qua: mở nhầm '%s' trong khi cần '%s'", open_title, name)
+            continue
+        title = open_title or name
+
+        for seg in read_open_chat_segments(driver, cfg.bubbles_per_chat):
+            if seg in seen_segs:
+                continue
+            seen_segs.add(seg)
+            if classify_mode(seg, markers) == mode:
+                results.append((title, seg, time_str))
+
+    LOG.info("Lọc %s xong: tìm thấy %d lớp", mode, len(results))
+    return results
+
+
 def normalize_markdown(text: str) -> str:
     escape_chars = ['\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
     for ch in escape_chars:
@@ -521,6 +565,8 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
 
     last_heartbeat = time.time()
     state = BotRuntime()
+    # Dấu hiệu phân loại lớp online/offline cho lệnh /online, /offline.
+    mode_markers = load_mode_markers(cfg.keyword_file)
     # Bỏ qua các lệnh Telegram cũ tồn đọng trước khi bot khởi động.
     prime_offset(cfg, state)
 
@@ -559,6 +605,8 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                     pass
                 else:
                     state.scan_now = False
+                    requested_filter = state.filter_request
+                    state.filter_request = None
                     state.cycle_count += 1
 
                     #driver.refresh()
@@ -566,7 +614,11 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
 
                     current_time_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
-                    if rules and cfg.deep_scan:
+                    if requested_filter in ("online", "offline"):
+                        # Lệnh /online hoặc /offline: lọc và trả danh sách lớp trong 24h.
+                        found = scan_filter_mode(driver, cfg, requested_filter, mode_markers)
+                        send_filter_reply(cfg, requested_filter, found)
+                    elif rules and cfg.deep_scan:
                         # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
                         alerts = scan_deep(driver, rules, cfg, visited, last_preview)
                         for open_title, seg, time_str, matched in alerts:

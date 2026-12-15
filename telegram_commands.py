@@ -14,7 +14,7 @@ không phụ thuộc Selenium. Vòng lặp quét gọi ``process_commands`` đ�
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -27,10 +27,15 @@ HELP_TEXT = (
     "🤖 Lệnh điều khiển bot gia sư:\n"
     "/status — Xem trạng thái bot\n"
     "/scan — Quét ngay lập tức\n"
+    "/online — Liệt kê lớp ONLINE trong 24h\n"
+    "/offline — Liệt kê lớp OFFLINE trong 24h\n"
     "/pause — Tạm dừng quét\n"
     "/resume — Tiếp tục quét\n"
     "/help — Hiện trợ giúp này"
 )
+
+# Giới hạn Telegram cho một tin nhắn là 4096 ký tự; chừa biên an toàn.
+TELEGRAM_MAX_CHARS = 3900
 
 
 @dataclass
@@ -42,6 +47,7 @@ class BotRuntime:
     alert_count: int = 0          # số cảnh báo job đã gửi
     paused: bool = False          # đang tạm dừng quét?
     scan_now: bool = False        # có yêu cầu quét ngay?
+    filter_request: Optional[str] = None  # yêu cầu lọc 'online'/'offline' (một lần)
     logged_in: bool = False       # đã đăng nhập Zalo Web?
     last_scan_ts: float = 0.0     # thời điểm quét gần nhất
     last_update_id: int = 0       # update_id Telegram đã xử lý gần nhất
@@ -130,6 +136,12 @@ def handle_command(cfg: AppConfig, state: BotRuntime, text: str) -> None:
         state.scan_now = True
         state.paused = False
         send_reply(cfg, "🔍 Đã nhận lệnh quét ngay. Đang quét...")
+    elif cmd in ("online", "offline"):
+        state.filter_request = cmd
+        state.scan_now = True
+        state.paused = False
+        nhan = "🌐 ONLINE" if cmd == "online" else "🏠 OFFLINE"
+        send_reply(cfg, f"{nhan} — Đang lọc các lớp trong 24h gần đây, chờ chút nhé...")
     elif cmd == "pause":
         state.paused = True
         send_reply(cfg, "⏸️ Đã tạm dừng quét. Gõ /resume để tiếp tục.")
@@ -140,6 +152,57 @@ def handle_command(cfg: AppConfig, state: BotRuntime, text: str) -> None:
         send_reply(cfg, HELP_TEXT)
     else:
         send_reply(cfg, f"❓ Không hiểu lệnh: {text}\n\n{HELP_TEXT}")
+
+
+def format_filter_results(mode: str,
+                          results: List[Tuple[str, str, str]],
+                          limit: int = 12,
+                          preview_chars: int = 220) -> str:
+    """Soạn danh sách lớp đã lọc để gửi về Telegram.
+
+    ``results`` là list ``(tên_nhóm, nội_dung, thời_gian)``. ``mode`` là
+    'online' hoặc 'offline'.
+    """
+    icon = "🌐" if mode == "online" else "🏠"
+    label = "ONLINE" if mode == "online" else "OFFLINE"
+
+    if not results:
+        return f"{icon} Không tìm thấy lớp {label} nào trong 24h gần đây."
+
+    lines = [f"{icon} Lớp {label} trong 24h gần đây ({len(results)} lớp):\n"]
+    for i, (chat_name, seg, time_str) in enumerate(results[:limit], 1):
+        preview = " ".join((seg or "").split())
+        if len(preview) > preview_chars:
+            preview = preview[:preview_chars].rstrip() + "…"
+        lines.append(f"{i}. [{chat_name}] ({time_str})\n{preview}\n")
+    if len(results) > limit:
+        lines.append(f"… và {len(results) - limit} lớp nữa (gõ lại lệnh để xem tiếp).")
+    return "\n".join(lines)
+
+
+def _split_for_telegram(text: str, limit: int = TELEGRAM_MAX_CHARS) -> List[str]:
+    """Cắt văn bản dài thành nhiều đoạn <= ``limit`` ký tự, ưu tiên cắt ở xuống dòng."""
+    if len(text) <= limit:
+        return [text]
+    chunks: List[str] = []
+    rest = text
+    while len(rest) > limit:
+        cut = rest.rfind("\n", 0, limit)
+        if cut <= 0:
+            cut = limit
+        chunks.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip("\n")
+    if rest:
+        chunks.append(rest)
+    return chunks
+
+
+def send_filter_reply(cfg: AppConfig, mode: str,
+                      results: List[Tuple[str, str, str]]) -> None:
+    """Định dạng kết quả lọc rồi gửi về Telegram, tự chia nhỏ nếu quá dài."""
+    text = format_filter_results(mode, results)
+    for chunk in _split_for_telegram(text):
+        send_reply(cfg, chunk)
 
 
 def process_commands(cfg: AppConfig, state: BotRuntime) -> None:

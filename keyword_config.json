@@ -2,6 +2,58 @@
   "keywords": [
     "online"
   ],
+  "mode_markers": {
+    "online": [
+      "online",
+      "trực tuyến",
+      "truc tuyen",
+      "dạy online",
+      "học online",
+      "dạy trực tuyến",
+      "qua mạng",
+      "qua zoom",
+      "zoom",
+      "google meet",
+      "ms teams",
+      "qua zalo",
+      "qua skype",
+      "skype",
+      "qua video call"
+    ],
+    "offline": [
+      "offline",
+      "tại nhà",
+      "dạy tại nhà",
+      "đến nhà",
+      "tại trung tâm",
+      "địa chỉ",
+      "đ/c",
+      "gần nhà",
+      "khu vực",
+      "quận",
+      "phường",
+      "đường",
+      "bình thạnh",
+      "phú nhuận",
+      "gò vấp",
+      "thủ đức",
+      "tân bình",
+      "tân phú",
+      "bình tân",
+      "nhà hs",
+      "nhà học sinh"
+    ],
+    "class": [
+      "lớp",
+      "dạy",
+      "gia sư",
+      "học sinh",
+      "kèm",
+      "môn",
+      "lương",
+      "buổi"
+    ]
+  },
   "rules": [
     {
       "name": "Online cho sinh vien / gia su tot nghiep",

@@ -1,7 +1,8 @@
 from config import AppConfig
 import telegram_commands as tc
-from telegram_commands import (BotRuntime, format_status, format_uptime,
-                               handle_command, process_commands)
+from telegram_commands import (BotRuntime, format_filter_results, format_status,
+                               format_uptime, handle_command, process_commands,
+                               _split_for_telegram)
 
 
 def make_config(chat_id="123"):
@@ -68,6 +69,62 @@ def test_handle_command_scan_clears_pause(monkeypatch):
     handle_command(cfg, state, "/scan")
     assert state.scan_now is True
     assert state.paused is False
+
+
+def test_handle_command_online_sets_filter(monkeypatch):
+    capture_replies(monkeypatch)
+    cfg = make_config()
+    state = BotRuntime(paused=True)
+
+    handle_command(cfg, state, "/online")
+    assert state.filter_request == "online"
+    assert state.scan_now is True
+    assert state.paused is False
+
+
+def test_handle_command_offline_bare_word(monkeypatch):
+    # Người dùng gõ chữ thường "offline" (không có dấu /) vẫn nhận.
+    capture_replies(monkeypatch)
+    cfg = make_config()
+    state = BotRuntime()
+
+    handle_command(cfg, state, "offline")
+    assert state.filter_request == "offline"
+    assert state.scan_now is True
+
+
+def test_format_filter_results_empty():
+    text = format_filter_results("online", [])
+    assert "Không tìm thấy" in text and "ONLINE" in text
+
+
+def test_format_filter_results_lists_items():
+    results = [
+        ("Nhóm A", "Cần gia sư dạy online môn Toán", "5 phút"),
+        ("Nhóm B", "Lớp trực tuyến tiếng Anh", "1 giờ"),
+    ]
+    text = format_filter_results("online", results)
+    assert "2 lớp" in text
+    assert "Nhóm A" in text and "Nhóm B" in text
+    assert "dạy online môn Toán" in text
+
+
+def test_format_filter_results_truncates():
+    results = [("N", "x", "1 phút")] * 20
+    text = format_filter_results("offline", results, limit=5)
+    assert "và 15 lớp nữa" in text
+
+
+def test_split_for_telegram():
+    chunks = _split_for_telegram("a\n" * 3000, limit=1000)
+    assert len(chunks) > 1
+    assert all(len(c) <= 1000 for c in chunks)
+
+
+def test_help_text_mentions_filters(monkeypatch):
+    sent = capture_replies(monkeypatch)
+    handle_command(make_config(), BotRuntime(), "/help")
+    assert "/online" in sent[-1] and "/offline" in sent[-1]
 
 
 def test_handle_command_status_and_help(monkeypatch):
