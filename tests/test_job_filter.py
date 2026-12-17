@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 
 from job_filter import (match_rules, load_rules, _group_matches,
-                        classify_mode, load_mode_markers)
+                        classify_mode, load_mode_markers,
+                        content_tokens, is_duplicate_job)
 
 
 # --- Kiểm tra từng nhóm điều kiện ---
@@ -143,3 +144,48 @@ def test_classify_none_when_no_mode_marker():
 def test_load_mode_markers_has_keys():
     assert set(MARKERS) >= {"online", "offline", "class"}
     assert "online" in MARKERS["online"]
+
+
+# --- Chống trùng theo nội dung job ---
+
+# Cùng một job (mã TD191) đăng lại ở nhóm khác, sửa nhẹ (hoa thường, thêm "sắp xếp")
+TD191_A = ("TD191 Sv Nam: Báo bài 3 \nTg: 5b/tuần, 1,5h/b, rảnh tối t2-t6 \n"
+           "Hp: 3tr/tháng\nDc: 498/13 nguyễn văn khối, thông tây hội, gò vấp")
+TD191_B = ("TD191 Sv Nam: Báo bài 3\nTg: 5b/tuần, 1,5h/b, rảnh tối T2-T6 sắp xếp\n"
+           "Hp: 3tr/tháng\nDc: 498/13 Nguyễn Văn Khối, Thông Tây Hội, Gò Vấp")
+
+# Hai lớp KHÁC nhau cùng trung tâm (cùng khuôn mẫu) -> không được coi là trùng
+MDC_BB = ("Mã lớp: MĐC/BB4975\nDạy: BÁO BÀI LỚP 4\nSố học viên: 1hs\n"
+          "Số buổi/ tuần: 4b\nTgian: 17h-19h\nHọc phí: 1.800.000đ/tháng\n"
+          "Địa chỉ: hẻm 35 Trần Đình Xu, Cầu Kho, Quận 1\nYêu cầu: Sinh viên NAM/NỮ")
+MDC_AV = ("Mã lớp: MĐC/AV4932\nDạy: ANH VĂN LỚP 9\nSố học viên: 1hs\n"
+          "Số buổi/ tuần: 2b (thứ 5, CN)\nTgian: thứ 5 sau 18h\nHọc phí: 1.400.000đ/tháng\n"
+          "Địa chỉ: hẻm 40 Lam Sơn, Phường 6, Bình Thạnh\nYêu cầu: Sinh viên NAM/NỮ")
+
+
+def test_content_tokens_normalizes():
+    toks = content_tokens("Mã  lớp: MĐC/AV4926 \n\n")
+    assert "mã" in toks and "lớp" in toks and "mđc/av4926" in toks
+    # token duy nhất, không trùng
+    assert len(toks) == len(set(toks))
+
+
+def test_duplicate_same_job_reposted():
+    seen = [set(content_tokens(TD191_A))]
+    # bản đăng lại (sửa nhẹ) phải bị coi là trùng
+    assert is_duplicate_job(TD191_B, seen) is True
+    # y hệt cũng trùng
+    assert is_duplicate_job(TD191_A, seen) is True
+
+
+def test_different_jobs_not_duplicate():
+    seen = [set(content_tokens(MDC_BB))]
+    # lớp khác dù cùng khuôn mẫu trung tâm -> KHÔNG trùng
+    assert is_duplicate_job(MDC_AV, seen) is False
+    # TD191 khác hẳn -> không trùng
+    assert is_duplicate_job(TD191_A, seen) is False
+
+
+def test_duplicate_empty_seen():
+    assert is_duplicate_job(TD191_A, []) is False
+    assert is_duplicate_job("", [set(content_tokens(TD191_A))]) is False

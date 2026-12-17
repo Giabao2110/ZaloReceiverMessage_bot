@@ -31,7 +31,8 @@ from telegram_utils import send_telegram_message
 from telegram_commands import (BotRuntime, prime_offset, process_commands,
                                send_filter_reply, wait_with_commands)
 from config import AppConfig
-from job_filter import classify_mode, load_mode_markers, match_rules
+from job_filter import (classify_mode, content_tokens, is_duplicate_job,
+                        load_mode_markers, match_rules)
 
 LOG = logging.getLogger(__name__)
 
@@ -375,11 +376,15 @@ def open_conversation(driver, mid: str) -> bool:
 
 
 def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
-              last_preview: Dict[str, str]) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
+              last_preview: Dict[str, str],
+              alerted_tokens: Optional[List[Set[str]]] = None
+              ) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
     """Mở từng nhóm vừa có tin mới (trong 24h) và đọc đầy đủ để khớp luật.
 
     Trả về list ``(tên_đoạn_chat, nội_dung, thời_gian, các_luật_khớp)`` cần cảnh báo.
     Cập nhật ``visited`` (đã xử lý) và ``last_preview`` (preview đã quét) tại chỗ.
+    Nếu truyền ``alerted_tokens``, bỏ qua job có nội dung trùng (gần đúng) với
+    một job đã báo trước đó, dù xuất hiện ở nhóm khác.
     """
     alerts: List[Tuple[str, str, str, List[Dict[str, Any]]]] = []
 
@@ -409,6 +414,11 @@ def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
             visited.add(key)
             matched = match_rules(seg, rules)
             if matched:
+                if alerted_tokens is not None and is_duplicate_job(seg, alerted_tokens):
+                    LOG.info("Bỏ qua job trùng nội dung (đã báo trước đó): %s", open_title)
+                    continue
+                if alerted_tokens is not None:
+                    alerted_tokens.append(set(content_tokens(seg)))
                 alerts.append((open_title, seg, time_str, matched))
 
         last_preview[mid] = preview_now.get(mid, "")
@@ -485,6 +495,30 @@ def save_visited(visited: Set[str]):
         LOG.error("Failed to save visited keys: %s", exc)
 
 
+# Số job gần nhất giữ lại để so khớp chống trùng (giới hạn chi phí so khớp).
+ALERTED_MAX = 500
+
+
+def load_alerted() -> List[Set[str]]:
+    """Đọc tập token của các job ĐÃ báo trước đó (để chống trùng nội dung)."""
+    try:
+        if os.path.exists("alerted.json"):
+            with open("alerted.json", "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return [set(item) for item in data if isinstance(item, list)]
+    except Exception as exc:
+        LOG.error("Failed to load alerted jobs: %s", exc)
+    return []
+
+
+def save_alerted(alerted: List[Set[str]]):
+    try:
+        with open("alerted.json", "w", encoding="utf-8") as f:
+            json.dump([sorted(s) for s in alerted[-ALERTED_MAX:]], f, ensure_ascii=False)
+    except Exception as exc:
+        LOG.error("Failed to save alerted jobs: %s", exc)
+
+
 def send_job_alert(cfg: AppConfig, label: str, matched_terms: List[str],
                    chat_name: str, snippet: str, time_zalo: str, time_sys: str):
     """Gửi cảnh báo job lên Telegram. Ưu tiên MarkdownV2, lỗi thì gửi text thường."""
@@ -557,6 +591,7 @@ def notify(cfg: AppConfig, text: str) -> None:
 
 def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, Any]]] = None):
     visited = load_visited()
+    alerted_tokens = load_alerted()  # job đã báo (chống trùng theo nội dung)
     driver = build_webdriver(cfg)
 
     restart_seconds = max(0, cfg.restart_every_minutes) * 60
@@ -620,7 +655,8 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                         send_filter_reply(cfg, requested_filter, found)
                     elif rules and cfg.deep_scan:
                         # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
-                        alerts = scan_deep(driver, rules, cfg, visited, last_preview)
+                        alerts = scan_deep(driver, rules, cfg, visited, last_preview,
+                                           alerted_tokens)
                         for open_title, seg, time_str, matched in alerts:
                             label = " + ".join(m["name"] for m in matched)
                             terms: List[str] = []
@@ -647,6 +683,10 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                             if rules:
                                 matched = match_rules(snippet, rules)
                                 if matched:
+                                    if is_duplicate_job(snippet, alerted_tokens):
+                                        LOG.info("Bỏ qua job trùng nội dung: %s", chat_name)
+                                        continue
+                                    alerted_tokens.append(set(content_tokens(snippet)))
                                     label = " + ".join(m["name"] for m in matched)
                                     terms = []
                                     for m in matched:
@@ -667,7 +707,11 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                     if len(visited) > cfg.visited_max:
                         visited = set(list(visited)[-cfg.visited_max:])
 
+                    if len(alerted_tokens) > ALERTED_MAX:
+                        alerted_tokens = alerted_tokens[-ALERTED_MAX:]
+
                     save_visited(visited)
+                    save_alerted(alerted_tokens)
 
                 if heartbeat_due(last_heartbeat, time.time(), cfg.heartbeat_hours):
                     notify(cfg, f"💓 Bot vẫn đang chạy. Đã quét {state.cycle_count} vòng, "

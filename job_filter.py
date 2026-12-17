@@ -161,6 +161,51 @@ def classify_mode(text: str, markers: Dict[str, List[str]]) -> Optional[str]:
     return None
 
 
+# --- Chống trùng theo NỘI DUNG job (không phụ thuộc nhóm) ---
+#
+# Một job tuyển gia sư thường được đăng lại ở nhiều nhóm, hoặc đăng lại sau
+# vài giờ với vài chữ thêm/bớt ("sắp xếp", đổi hoa thường...). Để tránh báo
+# trùng, ta so khớp GẦN ĐÚNG hai đoạn tin bằng độ tương đồng Jaccard trên
+# tập token, thay vì so khớp y hệt từng ký tự.
+
+JOB_SIMILARITY_THRESHOLD = 0.85
+
+
+def content_tokens(text: str) -> List[str]:
+    """Tách một đoạn tin thành tập token đã chuẩn hóa để so khớp.
+
+    Chuẩn hóa: gộp khoảng trắng, về chữ thường, bỏ dấu câu (giữ '/' để
+    không phá mã lớp kiểu 'mđc/av4926'), chỉ giữ token dài >= 2 ký tự.
+    Trả về danh sách token DUY NHẤT (không trùng), tiện lưu JSON.
+    """
+    low = " ".join((text or "").split()).lower()
+    low = re.sub(r"[^\w/]+", " ", low, flags=re.UNICODE)
+    seen = set()
+    tokens: List[str] = []
+    for tok in low.split():
+        if len(tok) >= 2 and tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+    return tokens
+
+
+def _jaccard(a: set, b: set) -> float:
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    union = len(a | b)
+    return inter / union if union else 0.0
+
+
+def is_duplicate_job(text: str, seen_token_sets: List[set],
+                     threshold: float = JOB_SIMILARITY_THRESHOLD) -> bool:
+    """True nếu ``text`` tương đồng >= ngưỡng với một job đã thấy trước đó."""
+    toks = set(content_tokens(text))
+    if not toks:
+        return False
+    return any(_jaccard(toks, prev) >= threshold for prev in seen_token_sets if prev)
+
+
 def load_rules(keyword_file: str) -> List[Dict[str, Any]]:
     """Đọc danh sách luật từ file JSON cấu hình. Lỗi -> trả danh sách rỗng."""
     path = Path(keyword_file)
