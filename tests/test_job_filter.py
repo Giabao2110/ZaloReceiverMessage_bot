@@ -6,7 +6,8 @@ from job_filter import (match_rules, load_rules, _group_matches,
                         content_tokens, is_duplicate_job,
                         load_excluded_groups, is_excluded_group,
                         parse_salaries, high_salary_label, combined_match,
-                        load_salary_thresholds, POTENTIAL_RULE_NAME)
+                        load_salary_thresholds, POTENTIAL_RULE_NAME,
+                        is_female_only, load_male_only)
 
 
 # --- Kiểm tra từng nhóm điều kiện ---
@@ -275,3 +276,43 @@ def test_load_salary_thresholds_from_config():
     month_min, session_min = load_salary_thresholds(CONFIG)
     assert month_min == 2_500_000
     assert session_min == 250_000
+
+
+# --- Chỉ nhận job cho nam ---
+
+def test_female_only_detection():
+    # chỉ tuyển nữ -> True
+    assert is_female_only("Cần gia sư nữ dạy kèm lớp 6") is True
+    assert is_female_only("Ưu tiên nữ, sinh viên nữ") is True
+
+
+def test_female_only_false_when_male_accepted():
+    # có 'nam' hoặc 'nam/nữ' -> không phải chỉ-nữ
+    assert is_female_only("Sinh viên NAM/NỮ đều được") is False
+    assert is_female_only("gia sư nữ hoặc nam đều ok") is False
+    # không nhắc giới tính -> không phải chỉ-nữ
+    assert is_female_only("Cần gia sư dạy Toán lớp 9") is False
+
+
+def test_nam_not_confused_with_nam_year_in_female_check():
+    # 'năm 2' (năm học) không phải 'nam' giới tính -> vẫn là chỉ-nữ
+    assert is_female_only("Cần gia sư nữ, sinh viên năm 2") is True
+
+
+def test_combined_match_male_only_drops_female_job():
+    rules = load_rules(CONFIG)
+    text = "Cần gia sư nữ dạy online cho sinh viên, học phí 3tr/tháng"
+    # male_only=False: vẫn khớp (online + lương cao)
+    assert combined_match(text, rules, MK, 2_500_000, 250_000, male_only=False)
+    # male_only=True: bị bỏ hoàn toàn
+    assert combined_match(text, rules, MK, 2_500_000, 250_000, male_only=True) == []
+
+
+def test_combined_match_male_only_keeps_male_job():
+    rules = load_rules(CONFIG)
+    text = "Cần gia sư dạy online cho sinh viên nam, học phí 3tr/tháng"
+    assert combined_match(text, rules, MK, 2_500_000, 250_000, male_only=True)
+
+
+def test_load_male_only_from_config():
+    assert load_male_only(CONFIG) is True

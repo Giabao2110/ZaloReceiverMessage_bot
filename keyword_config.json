@@ -9,6 +9,7 @@
     "month_min": 2500000,
     "session_min": 250000
   },
+  "male_only": true,
   "mode_markers": {
     "online": [
       "online",

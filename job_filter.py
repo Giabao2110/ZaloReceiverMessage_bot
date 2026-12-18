@@ -315,11 +315,49 @@ def load_salary_thresholds(keyword_file: str):
     return month_min, session_min
 
 
+# Dấu hiệu tin CHỈ tuyển nữ (để bỏ khi người dùng chỉ nhận job cho nam).
+FEMALE_MARKERS = [
+    "sinh viên nữ", "sv nữ", "nữ sv", "nữ sinh", "gia sư nữ", "gv nữ", "gs nữ",
+    "ưu tiên nữ", "ưu tiên sv nữ", "ưu tiên sinh viên nữ", "cần nữ", "yêu cầu nữ",
+    "giới tính nữ", "gt nữ", "bạn nữ", "nữ giới", "chỉ nhận nữ", "nhận nữ",
+]
+
+
+def is_female_only(text: str) -> bool:
+    """True nếu tin CHỈ tuyển nữ (có dấu hiệu nữ và không nhắc 'nam').
+
+    'nam/nữ', 'nam nữ' hay bất kỳ chỗ nào có từ 'nam' (giới tính) đều coi là
+    có nhận nam, nên không bị loại. Giữ nguyên dấu nên 'nam' khác 'năm'.
+    """
+    low = " ".join((text or "").split()).lower()
+    if not any(m in low for m in FEMALE_MARKERS):
+        return False
+    return not re.search(r"\bnam\b", low)
+
+
+def load_male_only(keyword_file: str) -> bool:
+    """Đọc cờ 'male_only' từ cấu hình (chỉ nhận job cho nam). Mặc định False."""
+    path = Path(keyword_file)
+    if not path.exists():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    return bool(data.get("male_only", False))
+
+
 def combined_match(text: str, rules: List[Dict[str, Any]],
                    markers: Optional[Dict[str, List[str]]] = None,
-                   month_min: int = 0, session_min: int = 0
+                   month_min: int = 0, session_min: int = 0,
+                   male_only: bool = False
                    ) -> List[Dict[str, Any]]:
-    """Khớp luật từ khóa; nếu bật ngưỡng lương, thêm luật 'job tiềm năng'."""
+    """Khớp luật từ khóa; thêm luật 'job tiềm năng' nếu bật ngưỡng lương.
+
+    Nếu ``male_only`` và tin CHỈ tuyển nữ thì bỏ qua hoàn toàn (không báo).
+    """
+    if male_only and is_female_only(text):
+        return []
     matched = match_rules(text, rules)
     if month_min or session_min:
         label = high_salary_label(text, markers or {}, month_min, session_min)

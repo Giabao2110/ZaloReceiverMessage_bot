@@ -33,8 +33,9 @@ from telegram_commands import (BotRuntime, prime_offset, process_commands,
 from config import AppConfig
 from job_filter import (classify_mode, combined_match, content_tokens,
                         is_duplicate_job, is_excluded_group,
-                        load_excluded_groups, load_mode_markers,
-                        load_salary_thresholds, match_rules)
+                        load_excluded_groups, load_male_only,
+                        load_mode_markers, load_salary_thresholds,
+                        match_rules)
 
 LOG = logging.getLogger(__name__)
 
@@ -382,7 +383,8 @@ def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
               alerted_tokens: Optional[List[Set[str]]] = None,
               excluded: Optional[List[str]] = None,
               markers: Optional[Dict[str, List[str]]] = None,
-              month_min: int = 0, session_min: int = 0
+              month_min: int = 0, session_min: int = 0,
+              male_only: bool = False
               ) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
     """Mở từng nhóm vừa có tin mới (trong 24h) và đọc đầy đủ để khớp luật.
 
@@ -419,7 +421,7 @@ def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
             if key in visited:
                 continue
             visited.add(key)
-            matched = combined_match(seg, rules, markers, month_min, session_min)
+            matched = combined_match(seg, rules, markers, month_min, session_min, male_only)
             if matched:
                 if alerted_tokens is not None and is_duplicate_job(seg, alerted_tokens):
                     LOG.info("Bỏ qua job trùng nội dung (đã báo trước đó): %s", open_title)
@@ -619,6 +621,9 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
     # Ngưỡng lương cao cho luật 'job tiềm năng' (bất kể khu vực).
     sal_month, sal_session = load_salary_thresholds(cfg.keyword_file)
     LOG.info("Ngưỡng lương cao: >= %dđ/tháng hoặc >= %dđ/buổi", sal_month, sal_session)
+    # Chỉ nhận job cho nam (bỏ tin chỉ tuyển nữ).
+    male_only = load_male_only(cfg.keyword_file)
+    LOG.info("Chỉ nhận job cho nam: %s", male_only)
     # Bỏ qua các lệnh Telegram cũ tồn đọng trước khi bot khởi động.
     prime_offset(cfg, state)
 
@@ -675,7 +680,8 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                         # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
                         alerts = scan_deep(driver, rules, cfg, visited, last_preview,
                                            alerted_tokens, excluded_groups,
-                                           mode_markers, sal_month, sal_session)
+                                           mode_markers, sal_month, sal_session,
+                                           male_only)
                         for open_title, seg, time_str, matched in alerts:
                             label = " + ".join(m["name"] for m in matched)
                             terms: List[str] = []
@@ -703,7 +709,7 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
 
                             if rules:
                                 matched = combined_match(snippet, rules, mode_markers,
-                                                         sal_month, sal_session)
+                                                         sal_month, sal_session, male_only)
                                 if matched:
                                     if is_duplicate_job(snippet, alerted_tokens):
                                         LOG.info("Bỏ qua job trùng nội dung: %s", chat_name)
