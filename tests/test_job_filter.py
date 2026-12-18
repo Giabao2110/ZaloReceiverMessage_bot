@@ -3,7 +3,8 @@ from pathlib import Path
 
 from job_filter import (match_rules, load_rules, _group_matches,
                         classify_mode, load_mode_markers,
-                        content_tokens, is_duplicate_job)
+                        content_tokens, is_duplicate_job,
+                        load_excluded_groups, is_excluded_group)
 
 
 # --- Kiểm tra từng nhóm điều kiện ---
@@ -189,3 +190,26 @@ def test_different_jobs_not_duplicate():
 def test_duplicate_empty_seen():
     assert is_duplicate_job(TD191_A, []) is False
     assert is_duplicate_job("", [set(content_tokens(TD191_A))]) is False
+
+
+# --- Nhóm bỏ qua khi quét ---
+
+def test_excluded_group_matches_case_insensitive_and_substring():
+    ex = ["trade forex 3 miền"]
+    assert is_excluded_group("TRADE FOREX 3 MIỀN", ex) is True
+    # khớp dạng chứa (có thêm emoji/ký tự)
+    assert is_excluded_group("🔥 TRADE FOREX 3 MIỀN 🔥", ex) is True
+    # nhóm gia sư bình thường không bị loại
+    assert is_excluded_group("GIA SƯ TÀI ĐỨC 7", ex) is False
+
+
+def test_excluded_group_empty_list():
+    assert is_excluded_group("TRADE FOREX 3 MIỀN", []) is False
+    assert is_excluded_group("", ["trade forex 3 miền"]) is False
+
+
+def test_load_excluded_groups_from_config():
+    ex = load_excluded_groups(CONFIG)
+    assert any("trade forex" in e for e in ex)
+    # đã chuẩn hóa về chữ thường
+    assert all(e == e.lower() for e in ex)

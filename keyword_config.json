@@ -2,6 +2,9 @@
   "keywords": [
     "online"
   ],
+  "exclude_groups": [
+    "TRADE FOREX 3 MIỀN"
+  ],
   "mode_markers": {
     "online": [
       "online",

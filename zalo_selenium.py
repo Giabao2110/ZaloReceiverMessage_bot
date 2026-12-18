@@ -32,6 +32,7 @@ from telegram_commands import (BotRuntime, prime_offset, process_commands,
                                send_filter_reply, wait_with_commands)
 from config import AppConfig
 from job_filter import (classify_mode, content_tokens, is_duplicate_job,
+                        is_excluded_group, load_excluded_groups,
                         load_mode_markers, match_rules)
 
 LOG = logging.getLogger(__name__)
@@ -377,7 +378,8 @@ def open_conversation(driver, mid: str) -> bool:
 
 def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
               last_preview: Dict[str, str],
-              alerted_tokens: Optional[List[Set[str]]] = None
+              alerted_tokens: Optional[List[Set[str]]] = None,
+              excluded: Optional[List[str]] = None
               ) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
     """Mở từng nhóm vừa có tin mới (trong 24h) và đọc đầy đủ để khớp luật.
 
@@ -391,10 +393,12 @@ def scan_deep(driver, rules, cfg: AppConfig, visited: Set[str],
     rows = collect_recent_messages(driver)[: cfg.deep_scan_max_chats]
     preview_now = {mid: snippet for mid, _name, snippet, _t in rows}
 
+    excluded = excluded or []
     to_open = [
         (mid, name, time_str)
         for mid, name, snippet, time_str in rows
         if is_within_24h(time_str) and last_preview.get(mid) != snippet
+        and not is_excluded_group(name, excluded)
     ]
     if to_open:
         LOG.info("Quét sâu: %d nhóm có tin mới trong 24h cần mở", len(to_open))
@@ -432,7 +436,8 @@ def _norm_title(s: str) -> str:
 
 
 def scan_filter_mode(driver, cfg: AppConfig, mode: str,
-                     markers: Dict[str, List[str]]
+                     markers: Dict[str, List[str]],
+                     excluded: Optional[List[str]] = None
                      ) -> List[Tuple[str, str, str]]:
     """Mở các nhóm có tin trong 24h, lọc riêng lớp ``mode`` ('online'/'offline').
 
@@ -443,8 +448,10 @@ def scan_filter_mode(driver, cfg: AppConfig, mode: str,
     results: List[Tuple[str, str, str]] = []
     seen_segs: Set[str] = set()
 
+    excluded = excluded or []
     rows = collect_recent_messages(driver)[: cfg.deep_scan_max_chats]
-    to_open = [(mid, name, t) for mid, name, _snip, t in rows if is_within_24h(t)]
+    to_open = [(mid, name, t) for mid, name, _snip, t in rows
+               if is_within_24h(t) and not is_excluded_group(name, excluded)]
     LOG.info("Lọc %s: mở %d nhóm có tin trong 24h", mode, len(to_open))
 
     for mid, name, time_str in to_open:
@@ -602,6 +609,10 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
     state = BotRuntime()
     # Dấu hiệu phân loại lớp online/offline cho lệnh /online, /offline.
     mode_markers = load_mode_markers(cfg.keyword_file)
+    # Danh sách nhóm bỏ qua khi quét (vd nhóm spam).
+    excluded_groups = load_excluded_groups(cfg.keyword_file)
+    if excluded_groups:
+        LOG.info("Bỏ qua %d nhóm khi quét: %s", len(excluded_groups), excluded_groups)
     # Bỏ qua các lệnh Telegram cũ tồn đọng trước khi bot khởi động.
     prime_offset(cfg, state)
 
@@ -651,12 +662,13 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
 
                     if requested_filter in ("online", "offline"):
                         # Lệnh /online hoặc /offline: lọc và trả danh sách lớp trong 24h.
-                        found = scan_filter_mode(driver, cfg, requested_filter, mode_markers)
+                        found = scan_filter_mode(driver, cfg, requested_filter, mode_markers,
+                                                 excluded_groups)
                         send_filter_reply(cfg, requested_filter, found)
                     elif rules and cfg.deep_scan:
                         # Quét sâu: mở từng nhóm có tin mới, đọc đầy đủ nội dung rồi khớp luật.
                         alerts = scan_deep(driver, rules, cfg, visited, last_preview,
-                                           alerted_tokens)
+                                           alerted_tokens, excluded_groups)
                         for open_title, seg, time_str, matched in alerts:
                             label = " + ".join(m["name"] for m in matched)
                             terms: List[str] = []
@@ -672,6 +684,8 @@ def run_loop(cfg: AppConfig, keywords: Set[str], rules: Optional[List[Dict[str, 
                         LOG.info("Candidate messages fetched: %d", len(messages))
                         for mid, chat_name, snippet, time_str in messages:
                             if not is_within_24h(time_str):
+                                continue
+                            if is_excluded_group(chat_name, excluded_groups):
                                 continue
 
                             key = f"{mid}|{snippet[:128]}"

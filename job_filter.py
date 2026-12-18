@@ -206,6 +206,31 @@ def is_duplicate_job(text: str, seen_token_sets: List[set],
     return any(_jaccard(toks, prev) >= threshold for prev in seen_token_sets if prev)
 
 
+# --- Danh sách nhóm BỎ QUA khi quét (vd nhóm spam, nhóm không liên quan) ---
+
+def load_excluded_groups(keyword_file: str) -> List[str]:
+    """Đọc danh sách tên nhóm cần bỏ qua từ cấu hình (chuẩn hóa chữ thường)."""
+    path = Path(keyword_file)
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return []
+    names = data.get("exclude_groups", [])
+    if not isinstance(names, list):
+        return []
+    return [" ".join(str(n).split()).lower() for n in names if str(n).strip()]
+
+
+def is_excluded_group(name: str, excluded: List[str]) -> bool:
+    """True nếu tên nhóm khớp (chứa) một mục trong danh sách bỏ qua."""
+    low = " ".join((name or "").split()).lower()
+    if not low:
+        return False
+    return any(ex and ex in low for ex in excluded)
+
+
 def load_rules(keyword_file: str) -> List[Dict[str, Any]]:
     """Đọc danh sách luật từ file JSON cấu hình. Lỗi -> trả danh sách rỗng."""
     path = Path(keyword_file)
