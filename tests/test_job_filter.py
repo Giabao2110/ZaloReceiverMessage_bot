@@ -4,7 +4,9 @@ from pathlib import Path
 from job_filter import (match_rules, load_rules, _group_matches,
                         classify_mode, load_mode_markers,
                         content_tokens, is_duplicate_job,
-                        load_excluded_groups, is_excluded_group)
+                        load_excluded_groups, is_excluded_group,
+                        parse_salaries, high_salary_label, combined_match,
+                        load_salary_thresholds, POTENTIAL_RULE_NAME)
 
 
 # --- Kiểm tra từng nhóm điều kiện ---
@@ -213,3 +215,63 @@ def test_load_excluded_groups_from_config():
     assert any("trade forex" in e for e in ex)
     # đã chuẩn hóa về chữ thường
     assert all(e == e.lower() for e in ex)
+
+
+# --- Job tiềm năng: trích lương + ngưỡng cao ---
+
+def _amounts(text):
+    return {(v, u) for v, u in parse_salaries(text)}
+
+
+def test_parse_salary_formats():
+    assert (3_000_000, "month") in _amounts("Hp: 3tr/tháng")
+    assert (2_000_000, "month") in _amounts("Học phí: 2.000.000đ/tháng")
+    assert (250_000, "session") in _amounts("Lương 250k/buổi")
+    assert (2_500_000, "month") in _amounts("lương 2tr5/tháng")
+    assert (1_600_000, "month") in _amounts("1.600.000đ/tháng")
+
+
+def test_parse_salary_ignores_non_money():
+    # số buổi, lớp, số nhà... không bị tính là lương
+    amts = _amounts("Dạy lớp 12, 5b/tuần, 1hs, hẻm 133 đường số 8")
+    assert amts == set()
+
+
+MK = load_mode_markers(CONFIG)
+
+
+def test_high_salary_label_above_threshold():
+    # tin tuyển lớp, 3tr/tháng >= 2.5tr -> job tiềm năng
+    assert high_salary_label("Cần gia sư dạy kèm, học phí 3tr/tháng", MK) is not None
+    # 250k/buổi >= 250k
+    assert high_salary_label("Gia sư dạy kèm 250k/buổi", MK) is not None
+
+
+def test_high_salary_label_below_threshold():
+    assert high_salary_label("Gia sư dạy kèm, học phí 2.000.000đ/tháng", MK) is None
+
+
+def test_high_salary_excludes_room_rent():
+    # tin cho thuê phòng 5tr/tháng -> KHÔNG phải job
+    assert high_salary_label("Cho thuê phòng trọ 5tr/tháng, cọc 1 tháng", MK) is None
+
+
+def test_combined_match_adds_potential_rule():
+    rules = load_rules(CONFIG)
+    # Lớp online xa (Quận 12 ngoài vùng), lương cao -> chỉ khớp luật tiềm năng
+    text = "Cần gia sư dạy online cho học sinh lớp 8, học phí 3tr/tháng, ở Quận 12"
+    names = {m["name"] for m in combined_match(text, rules, MK, 2_500_000, 250_000)}
+    assert POTENTIAL_RULE_NAME in names
+
+
+def test_combined_match_no_potential_when_disabled():
+    rules = load_rules(CONFIG)
+    text = "Gia sư dạy kèm học phí 3tr/tháng"
+    names = {m["name"] for m in combined_match(text, rules, MK, 0, 0)}
+    assert POTENTIAL_RULE_NAME not in names
+
+
+def test_load_salary_thresholds_from_config():
+    month_min, session_min = load_salary_thresholds(CONFIG)
+    assert month_min == 2_500_000
+    assert session_min == 250_000

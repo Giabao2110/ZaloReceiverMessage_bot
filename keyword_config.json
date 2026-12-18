@@ -5,6 +5,10 @@
   "exclude_groups": [
     "TRADE FOREX 3 MIỀN"
   ],
+  "salary": {
+    "month_min": 2500000,
+    "session_min": 250000
+  },
   "mode_markers": {
     "online": [
       "online",

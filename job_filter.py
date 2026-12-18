@@ -206,6 +206,128 @@ def is_duplicate_job(text: str, seen_token_sets: List[set],
     return any(_jaccard(toks, prev) >= threshold for prev in seen_token_sets if prev)
 
 
+# --- Job tiềm năng: lọc theo MỨC LƯƠNG cao, bất kể khu vực ---
+#
+# Luật thường chỉ khớp từ khóa nên không đọc được số tiền. Ở đây ta trích các
+# mức lương ghi trong tin ("3tr/tháng", "2.000.000đ/tháng", "250k/buổi"...),
+# quy về đồng, rồi so với ngưỡng. Một tin là "job tiềm năng" nếu lương theo
+# tháng hoặc theo buổi đạt ngưỡng, và tin trông giống tin tuyển lớp (không
+# phải tin cho thuê phòng).
+
+POTENTIAL_RULE_NAME = "Job tiềm năng (lương cao)"
+DEFAULT_MONTH_MIN = 2_500_000
+DEFAULT_SESSION_MIN = 250_000
+
+# Dấu hiệu tin KHÔNG phải tuyển lớp (cho thuê phòng/trọ) -> loại khỏi lương cao.
+RENT_MARKERS = [
+    "phòng trọ", "thuê phòng", "cho thuê", "ở ghép", "cọc", "căn hộ",
+    "chung cư", "mặt bằng", "ký túc", "ktx",
+]
+
+_SAL_RE = re.compile(
+    r"(?P<trm>\d+)\s*tr\s*(?P<trm2>\d)(?!\d)"        # 2tr5 -> 2,5 triệu
+    r"|(?P<tr>\d+(?:[.,]\d+)?)\s*(?:tr|triệu)\b"     # 3tr, 1,6 triệu, 2.5tr
+    r"|(?P<k>\d+)\s*k\b"                             # 250k
+    r"|(?P<dot>\d{1,3}(?:\.\d{3})+)"                 # 2.000.000
+    r"|(?P<plain>\d{6,8})\b"                         # 1600000
+)
+
+
+def _unit_after(low: str, end: int) -> str:
+    """Đoán đơn vị lương dựa vào chữ ngay sau số: tháng / buổi / không rõ."""
+    win = low[end:end + 16]
+    if "tháng" in win or "thang" in win or re.match(r"\s*đ?\s*/?\s*th\b", win):
+        return "month"
+    if "buổi" in win or "buoi" in win or re.match(r"\s*đ?\s*/?\s*b\b", win):
+        return "session"
+    return "unknown"
+
+
+def parse_salaries(text: str) -> List:
+    """Trích các mức lương trong tin, trả về list ``(số_đồng, đơn_vị)``.
+
+    ``đơn_vị`` là 'month', 'session' hoặc 'unknown'. Số ngàn/triệu được quy về
+    đồng. Nếu không rõ đơn vị: >= 1 triệu coi là theo tháng, còn lại theo buổi.
+    """
+    low = " ".join((text or "").split()).lower()
+    out = []
+    for m in _SAL_RE.finditer(low):
+        if m.group("trm") is not None:
+            val = int(round((int(m.group("trm")) + int(m.group("trm2")) / 10) * 1_000_000))
+        elif m.group("tr") is not None:
+            val = int(round(float(m.group("tr").replace(",", ".")) * 1_000_000))
+        elif m.group("k") is not None:
+            val = int(m.group("k")) * 1_000
+        elif m.group("dot") is not None:
+            val = int(m.group("dot").replace(".", ""))
+        else:
+            val = int(m.group("plain"))
+        unit = _unit_after(low, m.end())
+        if unit == "unknown":
+            unit = "month" if val >= 1_000_000 else "session"
+        out.append((val, unit))
+    return out
+
+
+def _fmt_dong(v: int) -> str:
+    return f"{v:,}".replace(",", ".") + "đ"
+
+
+def high_salary_label(text: str, markers: Dict[str, List[str]],
+                      month_min: int = DEFAULT_MONTH_MIN,
+                      session_min: int = DEFAULT_SESSION_MIN):
+    """Trả nhãn lương nếu tin là tuyển lớp lương cao, ngược lại ``None``."""
+    low = " ".join((text or "").split()).lower()
+    class_markers = (markers or {}).get("class") or []
+    if class_markers and not any(m in low for m in class_markers):
+        return None
+    if any(r in low for r in RENT_MARKERS):
+        return None
+    best_month = best_session = 0
+    for val, unit in parse_salaries(text):
+        if unit == "month":
+            best_month = max(best_month, val)
+        elif unit == "session":
+            best_session = max(best_session, val)
+    if month_min and best_month >= month_min:
+        return _fmt_dong(best_month) + "/tháng"
+    if session_min and best_session >= session_min:
+        return _fmt_dong(best_session) + "/buổi"
+    return None
+
+
+def load_salary_thresholds(keyword_file: str):
+    """Đọc ngưỡng lương cao (đồng/tháng, đồng/buổi) từ cấu hình."""
+    month_min, session_min = DEFAULT_MONTH_MIN, DEFAULT_SESSION_MIN
+    path = Path(keyword_file)
+    if not path.exists():
+        return month_min, session_min
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return month_min, session_min
+    sal = data.get("salary")
+    if isinstance(sal, dict):
+        if isinstance(sal.get("month_min"), (int, float)):
+            month_min = int(sal["month_min"])
+        if isinstance(sal.get("session_min"), (int, float)):
+            session_min = int(sal["session_min"])
+    return month_min, session_min
+
+
+def combined_match(text: str, rules: List[Dict[str, Any]],
+                   markers: Optional[Dict[str, List[str]]] = None,
+                   month_min: int = 0, session_min: int = 0
+                   ) -> List[Dict[str, Any]]:
+    """Khớp luật từ khóa; nếu bật ngưỡng lương, thêm luật 'job tiềm năng'."""
+    matched = match_rules(text, rules)
+    if month_min or session_min:
+        label = high_salary_label(text, markers or {}, month_min, session_min)
+        if label and not any(m.get("name") == POTENTIAL_RULE_NAME for m in matched):
+            matched = matched + [{"name": POTENTIAL_RULE_NAME, "matched": [label]}]
+    return matched
+
+
 # --- Danh sách nhóm BỎ QUA khi quét (vd nhóm spam, nhóm không liên quan) ---
 
 def load_excluded_groups(keyword_file: str) -> List[str]:
